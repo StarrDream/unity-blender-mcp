@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.1.1] - 2026-12-15
+
+### Fixed
+- **Blender 4.2+ / 4.5+ Opaque Materials Turning Transparent in Unity**: Blender 4.2+ (EEVEE Next) defaults all newly created opaque materials to `blend_method='HASHED'` / `surface_render_method='DITHERED'`, which previously caused `extract_material_metadata` to misclassify solid materials as `Transparent`. Now only materials with actual transparency (`Alpha < 1`, linked Alpha socket, `Transmission > 0.05`, or explicit `Transparent` mode) are exported as Transparent.
+- **Double-Sided Default**: Stopped mapping Blender's viewport default `use_backface_culling=False` to Unity `Cull Off` (`_Cull=0`); Unity materials now default to single-sided `Cull Back` unless `double_sided=true` is explicitly requested.
+- **URP Opaque Shadow & Depth Passes**: `MaterialPipelineBuilder` now explicitly clears `_ALPHAPREMULTIPLY_ON` / `_ALPHAMODULATE_ON` and re-enables `DepthOnly` and `ShadowCaster` passes when switching or writing Opaque/Cutout URP materials.
+- **Albedo Texture Brightness**: When a Blender `Image Texture` is linked to `Principled BSDF -> Base Color`, exported `base_color` defaults to white `[1,1,1,alpha]` so Unity does not double-tint/darken `_BaseMap`.
+
 ## [1.1.0] - 2026-12-15
 
 ### Added

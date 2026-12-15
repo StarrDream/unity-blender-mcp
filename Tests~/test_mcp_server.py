@@ -21,6 +21,7 @@ if PYTHON_DIR not in sys.path:
 
 import mcp_server  # noqa: E402
 import blender_daemon  # noqa: E402
+import blender_helpers  # noqa: E402
 
 
 class _MockUnityMcpServer:
@@ -262,6 +263,63 @@ class TestMcpServerBridge(unittest.TestCase):
         self.assertEqual(args.port, 18999)
         self.assertEqual(args.workspace, "/tmp/ubm")
         self.assertEqual(args.parent_pid, 1234)
+
+    def test_blender_42_plus_opaque_material_not_classified_as_transparent(self):
+        class FakeSocket:
+            def __init__(self, default_value, is_linked=False, links=None):
+                self.default_value = default_value
+                self.is_linked = is_linked
+                self.links = links or []
+
+        class FakeInputs(dict):
+            pass
+
+        class FakeNode:
+            def __init__(self, node_type, inputs=None, image=None):
+                self.type = node_type
+                self.inputs = inputs or FakeInputs()
+                self.image = image
+
+        class FakeNodeTree:
+            def __init__(self, nodes):
+                self.nodes = nodes
+
+        class FakeMaterial(dict):
+            def __init__(self, name, nodes, blend_method="HASHED", surface_render_method="DITHERED"):
+                super().__init__()
+                self.name = name
+                self.use_nodes = True
+                self.node_tree = FakeNodeTree(nodes)
+                self.blend_method = blend_method
+                self.surface_render_method = surface_render_method
+                self.use_backface_culling = False
+
+        # Case 1: Standard Blender 4.2-4.5 opaque material (blend_method='HASHED', surface_render_method='DITHERED', alpha=1.0)
+        bsdf_opaque = FakeNode("BSDF_PRINCIPLED", FakeInputs({
+            "Base Color": FakeSocket((0.64, 0.79, 0.64, 1.0)),
+            "Metallic": FakeSocket(0.0),
+            "Roughness": FakeSocket(0.2),
+            "Alpha": FakeSocket(1.0),
+            "Transmission Weight": FakeSocket(0.0),
+        }))
+        mat_opaque = FakeMaterial("Mat_CeramicSage", [bsdf_opaque])
+        meta_opaque = blender_helpers.extract_material_metadata(mat_opaque)
+        self.assertEqual(meta_opaque["render_mode"], "Opaque")
+        self.assertFalse(meta_opaque["double_sided"])
+        self.assertEqual(meta_opaque["base_color"], [0.64, 0.79, 0.64, 1.0])
+
+        # Case 2: Actually transparent glass material (alpha=0.35)
+        bsdf_glass = FakeNode("BSDF_PRINCIPLED", FakeInputs({
+            "Base Color": FakeSocket((0.8, 0.9, 1.0, 1.0)),
+            "Metallic": FakeSocket(0.0),
+            "Roughness": FakeSocket(0.05),
+            "Alpha": FakeSocket(0.35),
+            "Transmission Weight": FakeSocket(0.9),
+        }))
+        mat_glass = FakeMaterial("Mat_Glass", [bsdf_glass])
+        meta_glass = blender_helpers.extract_material_metadata(mat_glass)
+        self.assertEqual(meta_glass["render_mode"], "Transparent")
+        self.assertAlmostEqual(meta_glass["alpha"], 0.35, places=3)
 
 
 if __name__ == "__main__":

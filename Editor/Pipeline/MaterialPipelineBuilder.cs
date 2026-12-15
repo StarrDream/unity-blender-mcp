@@ -207,9 +207,15 @@ namespace UnityBlenderMcp.Editor.Pipeline
                 SetFloatIf(mat, "_AlphaClip", 0f);
                 SetFloatIf(mat, "_SrcBlend", (float)BlendMode.SrcAlpha);
                 SetFloatIf(mat, "_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+                SetFloatIf(mat, "_SrcBlendAlpha", (float)BlendMode.One);
+                SetFloatIf(mat, "_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
                 SetFloatIf(mat, "_ZWrite", 0f);
                 mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
                 mat.DisableKeyword("_ALPHATEST_ON");
+                mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+                mat.DisableKeyword("_ALPHAMODULATE_ON");
+                mat.SetShaderPassEnabled("DepthOnly", false);
+                mat.SetShaderPassEnabled("ShadowCaster", false);
                 mat.SetOverrideTag("RenderType", "Transparent");
                 mat.renderQueue = (int)RenderQueue.Transparent;
             }
@@ -220,9 +226,15 @@ namespace UnityBlenderMcp.Editor.Pipeline
                 SetFloatIf(mat, "_Cutoff", alphaCutoff);
                 SetFloatIf(mat, "_SrcBlend", (float)BlendMode.One);
                 SetFloatIf(mat, "_DstBlend", (float)BlendMode.Zero);
+                SetFloatIf(mat, "_SrcBlendAlpha", (float)BlendMode.One);
+                SetFloatIf(mat, "_DstBlendAlpha", (float)BlendMode.Zero);
                 SetFloatIf(mat, "_ZWrite", 1f);
                 mat.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+                mat.DisableKeyword("_ALPHAMODULATE_ON");
                 mat.EnableKeyword("_ALPHATEST_ON");
+                mat.SetShaderPassEnabled("DepthOnly", true);
+                mat.SetShaderPassEnabled("ShadowCaster", true);
                 mat.SetOverrideTag("RenderType", "TransparentCutout");
                 mat.renderQueue = (int)RenderQueue.AlphaTest;
             }
@@ -232,9 +244,15 @@ namespace UnityBlenderMcp.Editor.Pipeline
                 SetFloatIf(mat, "_AlphaClip", 0f);
                 SetFloatIf(mat, "_SrcBlend", (float)BlendMode.One);
                 SetFloatIf(mat, "_DstBlend", (float)BlendMode.Zero);
+                SetFloatIf(mat, "_SrcBlendAlpha", (float)BlendMode.One);
+                SetFloatIf(mat, "_DstBlendAlpha", (float)BlendMode.Zero);
                 SetFloatIf(mat, "_ZWrite", 1f);
                 mat.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");
                 mat.DisableKeyword("_ALPHATEST_ON");
+                mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+                mat.DisableKeyword("_ALPHAMODULATE_ON");
+                mat.SetShaderPassEnabled("DepthOnly", true);
+                mat.SetShaderPassEnabled("ShadowCaster", true);
                 mat.SetOverrideTag("RenderType", "Opaque");
                 mat.renderQueue = (int)RenderQueue.Geometry;
             }

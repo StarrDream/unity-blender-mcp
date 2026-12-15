@@ -132,7 +132,7 @@ def get_scene_info() -> Dict[str, Any]:
 
 
 def _find_principled_bsdf(mat):
-    if not mat or not mat.use_nodes or not mat.node_tree:
+    if mat is None or not mat.use_nodes or not mat.node_tree:
         return None
     for node in mat.node_tree.nodes:
         if node.type == "BSDF_PRINCIPLED":
@@ -171,7 +171,15 @@ def _trace_linked_image_node(socket, visited=None):
 
 
 def extract_material_metadata(mat) -> Dict[str, Any]:
-    """Extract PBR scalar values, alpha mode, and linked texture names for Unity mapping."""
+    """Extract PBR scalar values, alpha mode, and linked texture names for Unity mapping.
+
+    Note on Blender 4.2+ (EEVEE Next):
+    Blender 4.2+ deprecated Material.blend_method and defaults every newly created
+    opaque material to blend_method='HASHED' / surface_render_method='DITHERED'.
+    We therefore only classify a material as Transparent when it actually uses
+    transparency (alpha < 1, linked Alpha socket, Transmission > 0, or explicit
+    ubm_render_mode='Transparent').
+    """
     meta: Dict[str, Any] = {
         "name": mat.name,
         "base_color": [1.0, 1.0, 1.0, 1.0],
@@ -183,7 +191,7 @@ def extract_material_metadata(mat) -> Dict[str, Any]:
         "alpha": 1.0,
         "render_mode": "Opaque",
         "alpha_cutoff": 0.5,
-        "double_sided": not getattr(mat, "use_backface_culling", False),
+        "double_sided": bool(mat.get("ubm_double_sided", False)) if hasattr(mat, "get") else False,
         "textures": {},
         "has_procedural_nodes": False,
     }
@@ -198,12 +206,16 @@ def extract_material_metadata(mat) -> Dict[str, Any]:
     base_sock = _get_input_socket(bsdf, "Base Color")
     if base_sock is not None:
         c = base_sock.default_value
-        meta["base_color"] = [round(float(c[0]), 4), round(float(c[1]), 4), round(float(c[2]), 4), round(float(c[3]), 4)]
         img = _trace_linked_image_node(base_sock)
         if img:
             meta["textures"]["albedo"] = img.name
-        elif base_sock.is_linked:
-            meta["has_procedural_nodes"] = True
+            # In Blender, a linked Base Color image overrides default_value; keep white tint
+            # so Unity URP/Standard does not double-darken _BaseMap by multiplying _BaseColor.
+            meta["base_color"] = [1.0, 1.0, 1.0, 1.0]
+        else:
+            meta["base_color"] = [round(float(c[0]), 4), round(float(c[1]), 4), round(float(c[2]), 4), round(float(c[3]), 4)]
+            if base_sock.is_linked:
+                meta["has_procedural_nodes"] = True
 
     met_sock = _get_input_socket(bsdf, "Metallic")
     if met_sock is not None:
@@ -244,19 +256,40 @@ def extract_material_metadata(mat) -> Dict[str, Any]:
     if em_str_sock is not None:
         meta["emission_strength"] = round(float(em_str_sock.default_value), 4)
 
+    alpha_linked = False
     alpha_sock = _get_input_socket(bsdf, "Alpha")
     if alpha_sock is not None:
         meta["alpha"] = round(float(alpha_sock.default_value), 4)
         meta["base_color"][3] = meta["alpha"]
+        alpha_linked = bool(alpha_sock.is_linked)
 
-    blend_method = getattr(mat, "blend_method", "OPAQUE")
-    if blend_method == "CLIP":
-        meta["render_mode"] = "Cutout"
-        meta["alpha_cutoff"] = round(float(getattr(mat, "alpha_threshold", 0.5)), 4)
-    elif blend_method in ("BLEND", "HASHED") or meta["alpha"] < 0.999:
-        meta["render_mode"] = "Transparent"
+    transmission_val = 0.0
+    trans_sock = _get_input_socket(bsdf, "Transmission Weight", "Transmission")
+    if trans_sock is not None:
+        transmission_val = float(trans_sock.default_value)
+
+    explicit_mode = mat.get("ubm_render_mode") if hasattr(mat, "get") else None
+    if isinstance(explicit_mode, str) and explicit_mode.lower() in ("opaque", "cutout", "transparent"):
+        meta["render_mode"] = explicit_mode.capitalize()
+        if meta["render_mode"] == "Cutout":
+            meta["alpha_cutoff"] = round(float(getattr(mat, "alpha_threshold", 0.5)), 4)
     else:
-        meta["render_mode"] = "Opaque"
+        blend_method = getattr(mat, "blend_method", "OPAQUE")
+        surface_render_method = getattr(mat, "surface_render_method", None)
+        has_actual_transparency = (meta["alpha"] < 0.999) or alpha_linked or (transmission_val > 0.05)
+
+        if blend_method == "CLIP" and has_actual_transparency:
+            meta["render_mode"] = "Cutout"
+            meta["alpha_cutoff"] = round(float(getattr(mat, "alpha_threshold", 0.5)), 4)
+        elif has_actual_transparency or blend_method == "BLEND" or surface_render_method == "BLENDED":
+            # In Blender 4.2+, surface_render_method='BLENDED' indicates true alpha blending,
+            # while default 'DITHERED' / legacy 'HASHED' is used for standard opaque materials.
+            if has_actual_transparency or surface_render_method == "BLENDED" or (surface_render_method is None and blend_method == "BLEND"):
+                meta["render_mode"] = "Transparent"
+            else:
+                meta["render_mode"] = "Opaque"
+        else:
+            meta["render_mode"] = "Opaque"
 
     return meta
 
@@ -417,7 +450,12 @@ def create_pbr_material(
         alpha_sock.default_value = float(alpha)
 
     rm = render_mode.lower()
-    if hasattr(mat, "blend_method"):
+    mat["ubm_render_mode"] = "Cutout" if rm == "cutout" else ("Transparent" if rm == "transparent" else "Opaque")
+    mat["ubm_double_sided"] = bool(double_sided)
+
+    if hasattr(mat, "surface_render_method"):
+        mat.surface_render_method = "BLENDED" if rm == "transparent" else "DITHERED"
+    elif hasattr(mat, "blend_method"):
         if rm == "cutout":
             mat.blend_method = "CLIP"
         elif rm == "transparent":
