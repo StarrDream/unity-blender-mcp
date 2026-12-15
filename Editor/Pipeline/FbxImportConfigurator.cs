@@ -28,6 +28,7 @@ namespace UnityBlenderMcp.Editor.Pipeline
             importer.globalScale = 1f;
             importer.useFileScale = true;
             importer.importBlendShapes = true;
+            importer.indexFormat = ModelImporterIndexFormat.Auto;
             importer.importNormals = ModelImporterNormals.Import;
             importer.importTangents = ModelImporterTangents.CalculateMikk;
             importer.materialImportMode = ModelImporterMaterialImportMode.ImportViaMaterialDescription;

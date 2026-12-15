@@ -301,11 +301,14 @@ namespace UnityBlenderMcp.Editor.Blender
             }
 
             int port = UnityBlenderMcpSettings.Instance.blenderDaemonPort;
+            double rpcTimeoutSec = timeoutMs <= 0 ? 0.0 : Math.Max(5.0, timeoutMs / 1000.0);
+            int webTimeoutMs = timeoutMs <= 0 ? Timeout.Infinite : timeoutMs;
+
             var payload = new Dictionary<string, object>
             {
                 ["method"] = method,
                 ["params"] = parameters ?? new Dictionary<string, object>(),
-                ["timeout"] = Math.Max(5.0, timeoutMs / 1000.0)
+                ["timeout"] = rpcTimeoutSec
             };
             byte[] data = Encoding.UTF8.GetBytes(MiniJson.Serialize(payload));
 
@@ -313,8 +316,8 @@ namespace UnityBlenderMcp.Editor.Blender
             req.Method = "POST";
             req.ContentType = "application/json; charset=utf-8";
             req.ContentLength = data.Length;
-            req.Timeout = timeoutMs;
-            req.ReadWriteTimeout = timeoutMs;
+            req.Timeout = webTimeoutMs;
+            req.ReadWriteTimeout = webTimeoutMs;
             req.Proxy = null;
 
             using (var stream = req.GetRequestStream())

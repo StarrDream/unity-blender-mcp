@@ -49,9 +49,10 @@ namespace UnityBlenderMcp.Editor.Server
                 return;
             }
             Queue.Enqueue(action);
+            WakeEditorLoopIfEnabled();
         }
 
-        public static T InvokeSync<T>(Func<T> func, int timeoutMs = 180000)
+        public static T InvokeSync<T>(Func<T> func, int timeoutMs = 300000)
         {
             if (IsMainThread)
                 return func();
@@ -76,7 +77,10 @@ namespace UnityBlenderMcp.Editor.Server
                     }
                 });
 
-                if (!done.Wait(timeoutMs))
+                WakeEditorLoopIfEnabled();
+
+                bool signaled = timeoutMs <= 0 ? (done.Wait(Timeout.Infinite)) : done.Wait(timeoutMs);
+                if (!signaled)
                     throw new TimeoutException($"Unity main-thread call timed out after {timeoutMs}ms.");
             }
 
@@ -84,6 +88,19 @@ namespace UnityBlenderMcp.Editor.Server
                 throw new InvalidOperationException(captured.Message, captured);
 
             return result;
+        }
+
+        private static void WakeEditorLoopIfEnabled()
+        {
+            try
+            {
+                if (UnityBlenderMcp.Editor.Config.UnityBlenderMcpSettings.Instance.keepAliveWhenUnfocused)
+                    EditorApplication.QueuePlayerLoopUpdate();
+            }
+            catch
+            {
+                // Best-effort wake
+            }
         }
     }
 }

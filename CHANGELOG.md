@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.0] - 2026-12-15
+
+### Fixed
+- **Clean Port Release on Domain Reload & UPM Upgrades**: Set `response.KeepAlive = false`, call `Stop() + Abort() + Close() + Join(1500)` across `beforeAssemblyReload`, `DomainUnload`, and `quitting`, add 3-attempt startup backoff retry, and support automatic fallback to the next free port (`autoFallbackPort = true`).
+- **Background Unfocused Responsiveness**: `MainThreadDispatcher` now invokes `EditorApplication.QueuePlayerLoopUpdate()` when Unity Editor is unfocused so AI MCP calls respond immediately.
+
+### Added
+- **Huge-Model Support**:
+  - Configurable `toolTimeoutSeconds` with `0 = Unlimited`, plus per-call `timeout_sec` override on heavy MCP tools and unlimited wait in `blender_daemon.py` / `mcp_server.py`.
+  - Soft non-blocking `maxPolycountWarning` threshold (`0 = off`) + optional `target_max_triangles` / `autoDecimateOverBudget` Blender DECIMATE support.
+  - High-poly >80k-poly Smart UV hang guard + Unity `ModelImporterIndexFormat.Auto` (automatic 32-bit index buffers for >65,535-vertex meshes).
+- **Rich Settings Drawer & Workspace Controls**:
+  - **Choose Folder...** dialog for `defaultOutputFolder` (auto-converts to `Assets/...`).
+  - **Download Blender LTS ↗** button (in both Workspace when missing and Settings Drawer) + **Rescan** button.
+  - Configurable Headless Preview resolution (`512/768/1024`) & Cycles samples (`16/24/48`).
+  - Default Collider (`none/box/capsule/mesh`), Default Rig (`auto/none/generic/humanoid`), `autoUvMissing`, `reuseExistingSceneInstance`, `keepBlendSourceBackup`.
+  - AI Execution Guardrails: `protectExistingMaterials`, `allowArbitraryPython`, `restrictOutputToRoot`.
+
 ## [1.1.4] - 2026-12-15
 
 ### Fixed

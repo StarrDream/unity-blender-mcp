@@ -90,7 +90,7 @@ def load_registered_projects(registry_path: Optional[str] = None) -> List[Dict[s
 def http_json(
     url: str,
     payload: Optional[Dict[str, Any]] = None,
-    timeout: float = 300.0,
+    timeout: Optional[float] = 600.0,
 ) -> Tuple[int, Dict[str, Any]]:
     headers = {"Accept": "application/json"}
     data = None
@@ -102,7 +102,8 @@ def http_json(
 
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        kwargs = {} if (timeout is None or timeout <= 0) else {"timeout": timeout}
+        with urllib.request.urlopen(req, **kwargs) as resp:
             raw = resp.read().decode("utf-8")
             return resp.status, json.loads(raw) if raw else {}
     except urllib.error.HTTPError as err:
@@ -201,7 +202,7 @@ class UnityBlenderMcpBridge:
             "method": method,
             "params": params or {},
         }
-        status, body = http_json(f"http://{self.host}:{port}/mcp", payload=payload, timeout=360.0)
+        status, body = http_json(f"http://{self.host}:{port}/mcp", payload=payload, timeout=None)
         if status == 0:
             return {
                 "error": {

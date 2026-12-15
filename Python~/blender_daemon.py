@@ -292,6 +292,7 @@ class BlenderDaemon:
                 bake_procedural_materials=bool(params.get("bake_procedural_materials", True)),
                 bake_resolution=int(params.get("bake_resolution", 1024)),
                 export_animations=bool(params.get("export_animations", True)),
+                target_max_triangles=int(params.get("target_max_triangles", 0)),
             )
 
         raise ValueError(f"Unknown RPC method: {method}")
@@ -299,7 +300,8 @@ class BlenderDaemon:
     def submit(self, method: str, params: Dict[str, Any], timeout: float = 300.0) -> Dict[str, Any]:
         task = _Task(method, params)
         self._queue.put(task)
-        if not task.event.wait(timeout=timeout):
+        wait_timeout = None if (timeout is None or timeout <= 0) else float(timeout)
+        if not task.event.wait(timeout=wait_timeout):
             return {"ok": False, "error": f"Blender operation '{method}' timed out after {timeout}s"}
         if task.error is not None:
             return {"ok": False, "error": task.error}

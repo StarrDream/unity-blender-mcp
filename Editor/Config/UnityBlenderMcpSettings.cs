@@ -11,17 +11,41 @@ namespace UnityBlenderMcp.Editor.Config
     [InitializeOnLoad]
     public sealed class UnityBlenderMcpSettings
     {
+        // 1. MCP Server & Network
         public bool autoStartMcpServer = true;
-        public bool autoStartBlenderOnDemand = true;
         public int mcpPort;
+        public bool autoFallbackPort = true;
+        public int toolTimeoutSeconds = 300; // 0 = unlimited (recommended for huge models / 4K bakes)
+        public bool keepAliveWhenUnfocused = true;
+
+        // 2. Headless Blender Engine
+        public bool autoStartBlenderOnDemand = true;
         public int blenderDaemonPort;
         public string blenderExecutablePath = "";
+        public int previewResolution = 768;
+        public int previewSamples = 24;
+
+        // 3. Output & Unity Auto-Assembly Pipeline
         public string defaultOutputFolder = "Assets/GeneratedModels";
+        public string defaultColliderType = "none";   // none, box, capsule, mesh
+        public string defaultRigType = "auto";        // auto, none, generic, humanoid
+        public bool autoUvMissing = true;
+        public bool autoBakeProceduralTextures = true;
+        public int defaultBakeResolution = 1024;
         public bool autoBuildAnimator = true;
         public bool autoCreatePrefab = true;
         public bool autoSpawnInScene = true;
-        public bool autoBakeProceduralTextures = true;
-        public int defaultBakeResolution = 1024;
+        public bool reuseExistingSceneInstance = true;
+        public bool keepBlendSourceBackup = true;
+
+        // 4. AI Execution Guardrails & Huge-Model Controls
+        public int maxPolycountWarning = 50000;       // 0 = disabled (soft warning, never blocks)
+        public bool autoDecimateOverBudget = false;   // Optional auto-decimate to maxPolycountWarning
+        public bool protectExistingMaterials = false; // Keep hand-tweaked Unity .mat files on re-export
+        public bool allowArbitraryPython = true;      // Enable/disable blender_execute_python
+        public bool restrictOutputToRoot = false;     // Lock AI output_folder inside defaultOutputFolder
+
+        // 5. General & Updates
         public bool verboseLogging = false;
         public bool autoCheckUpdatesOnStartup = true;
 
@@ -117,11 +141,31 @@ namespace UnityBlenderMcp.Editor.Config
 
             if (settings.defaultBakeResolution < 128)
                 settings.defaultBakeResolution = 1024;
+            if (settings.previewResolution < 128)
+                settings.previewResolution = 768;
+            if (settings.previewSamples < 1)
+                settings.previewSamples = 24;
+            if (settings.toolTimeoutSeconds < 0)
+                settings.toolTimeoutSeconds = 300;
+            if (settings.maxPolycountWarning < 0)
+                settings.maxPolycountWarning = 50000;
+            if (string.IsNullOrWhiteSpace(settings.defaultColliderType))
+                settings.defaultColliderType = "none";
+            if (string.IsNullOrWhiteSpace(settings.defaultRigType))
+                settings.defaultRigType = "auto";
 
             if (!File.Exists(fullPath))
                 settings.Save();
 
             return settings;
+        }
+
+        public int GetToolTimeoutMs(int overrideSeconds = -1)
+        {
+            int sec = overrideSeconds >= 0 ? overrideSeconds : toolTimeoutSeconds;
+            if (sec <= 0)
+                return System.Threading.Timeout.Infinite;
+            return sec * 1000;
         }
 
         public void Save()
@@ -210,13 +254,32 @@ namespace UnityBlenderMcp.Editor.Config
         public void ResetDefaults()
         {
             autoStartMcpServer = true;
+            autoFallbackPort = true;
+            toolTimeoutSeconds = 300;
+            keepAliveWhenUnfocused = true;
+
             autoStartBlenderOnDemand = true;
+            previewResolution = 768;
+            previewSamples = 24;
+
             defaultOutputFolder = "Assets/GeneratedModels";
+            defaultColliderType = "none";
+            defaultRigType = "auto";
+            autoUvMissing = true;
+            autoBakeProceduralTextures = true;
+            defaultBakeResolution = 1024;
             autoBuildAnimator = true;
             autoCreatePrefab = true;
             autoSpawnInScene = true;
-            autoBakeProceduralTextures = true;
-            defaultBakeResolution = 1024;
+            reuseExistingSceneInstance = true;
+            keepBlendSourceBackup = true;
+
+            maxPolycountWarning = 50000;
+            autoDecimateOverBudget = false;
+            protectExistingMaterials = false;
+            allowArbitraryPython = true;
+            restrictOutputToRoot = false;
+
             verboseLogging = false;
             autoCheckUpdatesOnStartup = true;
             Save();

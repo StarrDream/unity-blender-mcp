@@ -33,6 +33,17 @@ namespace UnityBlenderMcp.Editor.Pipeline
             string rawFolder = MiniJson.GetString(args, "output_folder", settings.defaultOutputFolder);
             string baseFolder = NormalizeExportOutputFolder(rawFolder);
 
+            if (settings.restrictOutputToRoot)
+            {
+                string allowedRoot = UnityBlenderMcpSettings.NormalizeOutputFolder(settings.defaultOutputFolder);
+                if (!baseFolder.Equals(allowedRoot, StringComparison.OrdinalIgnoreCase) &&
+                    !baseFolder.StartsWith(allowedRoot + "/", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException(
+                        $"Output folder '{baseFolder}' is outside allowed root '{allowedRoot}' (restrictOutputToRoot is enabled in Settings).");
+                }
+            }
+
             string assetRoot = $"{baseFolder}/{assetName}";
             string texturesFolder = $"{assetRoot}/Textures";
             string materialsFolder = $"{assetRoot}/Materials";
@@ -42,40 +53,51 @@ namespace UnityBlenderMcp.Editor.Pipeline
             string fbxAssetPath = $"{assetRoot}/{assetName}.fbx";
             string fbxDiskPath = Path.GetFullPath(fbxAssetPath);
             string texturesDiskPath = Path.GetFullPath(texturesFolder);
-            string blendBackupPath = Path.Combine(
-                UnityBlenderMcpSettings.GetBlenderWorkspaceDir(),
-                "Sources",
-                $"{assetName}.blend");
+            string blendBackupPath = settings.keepBlendSourceBackup
+                ? Path.Combine(UnityBlenderMcpSettings.GetBlenderWorkspaceDir(), "Sources", $"{assetName}.blend")
+                : null;
 
             bool bakeProcedural = MiniJson.GetBool(args, "bake_procedural_materials", settings.autoBakeProceduralTextures);
             int bakeResolution = MiniJson.GetInt(args, "bake_resolution", settings.defaultBakeResolution);
             bool exportAnimations = MiniJson.GetBool(args, "export_animations", true);
             bool applyTransforms = MiniJson.GetBool(args, "apply_transforms", true);
+            bool autoUvMissing = MiniJson.GetBool(args, "auto_uv_missing", settings.autoUvMissing);
             bool autoBuildAnimator = MiniJson.GetBool(args, "auto_build_animator", settings.autoBuildAnimator);
             bool createPrefab = MiniJson.GetBool(args, "create_prefab", settings.autoCreatePrefab);
             bool spawnInScene = MiniJson.GetBool(args, "spawn_in_scene", settings.autoSpawnInScene);
             string rigOverride = MiniJson.GetString(args, "rig_type", "");
+            if (string.IsNullOrWhiteSpace(rigOverride) &&
+                !string.Equals(settings.defaultRigType, "auto", StringComparison.OrdinalIgnoreCase))
+            {
+                rigOverride = settings.defaultRigType;
+            }
             string customShader = MiniJson.GetString(args, "shader_name", "");
-            string colliderType = MiniJson.GetString(args, "collider_type", "none");
+            string colliderType = MiniJson.GetString(args, "collider_type", settings.defaultColliderType);
+            int targetMaxTris = MiniJson.GetInt(
+                args,
+                "target_max_triangles",
+                settings.autoDecimateOverBudget && settings.maxPolycountWarning > 0 ? settings.maxPolycountWarning : 0);
+            int timeoutMs = settings.GetToolTimeoutMs(args.ContainsKey("timeout_sec") ? MiniJson.GetInt(args, "timeout_sec", -1) : -1);
             var animatorSpec = MiniJson.GetDict(args, "animator_spec");
             var objectNames = MiniJson.GetStringList(args, "object_names");
 
-            // Step 1: Run headless Blender export (can run off main thread safely, but here we keep orchestration clean)
+            // Step 1: Run headless Blender export
             var blenderParams = new Dictionary<string, object>
             {
                 ["fbx_path"] = fbxDiskPath,
                 ["textures_dir"] = texturesDiskPath,
-                ["blend_backup_path"] = blendBackupPath,
+                ["blend_backup_path"] = blendBackupPath ?? "",
                 ["apply_transforms"] = applyTransforms,
-                ["auto_uv_missing"] = true,
+                ["auto_uv_missing"] = autoUvMissing,
                 ["bake_procedural_materials"] = bakeProcedural,
                 ["bake_resolution"] = bakeResolution,
-                ["export_animations"] = exportAnimations
+                ["export_animations"] = exportAnimations,
+                ["target_max_triangles"] = Math.Max(0, targetMaxTris)
             };
             if (objectNames != null && objectNames.Count > 0)
                 blenderParams["object_names"] = objectNames.Cast<object>().ToList();
 
-            var exportManifest = BlenderProcessManager.CallRpc("export_for_unity", blenderParams, timeoutMs: 300000);
+            var exportManifest = BlenderProcessManager.CallRpc("export_for_unity", blenderParams, timeoutMs: timeoutMs);
 
             // Step 2: Execute Unity Editor import + assembly on Unity's main thread
             return MainThreadDispatcher.InvokeSync(() =>
@@ -104,12 +126,19 @@ namespace UnityBlenderMcp.Editor.Pipeline
                         string safeMat = SanitizeAssetName(matName);
                         string matPath = $"{materialsFolder}/{safeMat}.mat";
 
-                        var mat = MaterialPipelineBuilder.BuildOrUpdateMaterial(
-                            matPath,
-                            mDict,
-                            texturesFolder,
-                            pipeline,
-                            customShader);
+                        Material mat = null;
+                        if (settings.protectExistingMaterials)
+                            mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+
+                        if (mat == null)
+                        {
+                            mat = MaterialPipelineBuilder.BuildOrUpdateMaterial(
+                                matPath,
+                                mDict,
+                                texturesFolder,
+                                pipeline,
+                                customShader);
+                        }
 
                         materialMap[matName] = mat;
                         if (!string.Equals(safeMat, matName, StringComparison.OrdinalIgnoreCase))
@@ -204,7 +233,7 @@ namespace UnityBlenderMcp.Editor.Pipeline
                         : AssetDatabase.LoadAssetAtPath<GameObject>(fbxAssetPath);
                     if (targetAsset != null)
                     {
-                        bool reuseExisting = MiniJson.GetBool(args, "replace_existing", true);
+                        bool reuseExisting = MiniJson.GetBool(args, "replace_existing", settings.reuseExistingSceneInstance);
                         bool explicitTransform = args.ContainsKey("position") || args.ContainsKey("rotation") || args.ContainsKey("scale");
                         var spawned = PrefabAssembler.SpawnInActiveScene(
                             targetAsset, pos, rot, scl, assetName, MiniJson.GetString(args, "parent_path"),
@@ -215,21 +244,39 @@ namespace UnityBlenderMcp.Editor.Pipeline
 
                 AssetDatabase.SaveAssets();
 
+                int triCount = MiniJson.GetInt(exportManifest, "triangle_count", 0);
+                int vertCount = MiniJson.GetInt(exportManifest, "vertex_count", 0);
+                var warnings = new List<object>();
+                var blenderWarnings = MiniJson.GetList(exportManifest, "warnings");
+                if (blenderWarnings != null)
+                    warnings.AddRange(blenderWarnings);
+
+                if (settings.maxPolycountWarning > 0 && triCount > settings.maxPolycountWarning)
+                {
+                    string warnMsg =
+                        $"High polycount notice: {triCount:N0} triangles exceeds warning threshold ({settings.maxPolycountWarning:N0}). Model was exported intact (non-blocking). Pass target_max_triangles to decimate if needed.";
+                    warnings.Add(warnMsg);
+                    McpHttpServer.AddLog(warnMsg, "INFO");
+                }
+
                 return new Dictionary<string, object>
                 {
                     ["success"] = true,
                     ["asset_name"] = assetName,
                     ["render_pipeline"] = pipelineName,
                     ["fbx_asset_path"] = fbxAssetPath,
-                    ["blend_source_path"] = blendBackupPath,
+                    ["blend_source_path"] = blendBackupPath ?? "",
+                    ["vertex_count"] = vertCount,
+                    ["triangle_count"] = triCount,
                     ["materials"] = createdMaterialPaths,
                     ["rig_type"] = rigType,
                     ["animation_clips"] = importedClips.Select(c => (object)c.name).ToList(),
                     ["animator_controller_path"] = controllerAssetPath,
                     ["prefab_asset_path"] = prefabAssetPath,
-                    ["spawned_scene_object"] = spawnedObjectName
+                    ["spawned_scene_object"] = spawnedObjectName,
+                    ["warnings"] = warnings
                 };
-            });
+            }, timeoutMs: timeoutMs);
         }
 
         private static string NormalizeExportOutputFolder(string raw)

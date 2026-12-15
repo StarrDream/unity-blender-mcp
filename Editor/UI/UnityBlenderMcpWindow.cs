@@ -26,6 +26,7 @@ namespace UnityBlenderMcp.Editor.UI
     public sealed class UnityBlenderMcpWindow : EditorWindow
     {
         private const string PackageUssPath = "Packages/com.starrdream.unity-blender-mcp/Editor/UI/UnityBlenderMcpWindow.uss";
+        private const string BlenderDownloadUrl = "https://www.blender.org/download/";
 
         [SerializeField] private int _activeTab;
         [SerializeField] private int _configPreviewMode; // 0 = HTTP, 1 = Stdio Project, 2 = Stdio Global
@@ -76,7 +77,7 @@ namespace UnityBlenderMcp.Editor.UI
         private Label _kvBlenderStateKey, _kvBlenderStateVal;
         private Label _kvBlenderVerKey, _kvBlenderVerVal;
         private Label _kvBlenderExeKey, _kvBlenderExeVal;
-        private Button _warmupBlenderBtn, _stopBlenderBtn, _openGuiBtn;
+        private Button _warmupBlenderBtn, _stopBlenderBtn, _openGuiBtn, _workspaceDownloadBlenderBtn;
         private Label _cardQuickTitle, _cardQuickSub;
         private Button _resetSceneBtn, _renderPreviewBtn, _openOutputBtn, _refreshAssetsBtn;
         private VisualElement _previewCard;
@@ -118,12 +119,15 @@ namespace UnityBlenderMcp.Editor.UI
         private VisualElement _drawerMask;
         private VisualElement _drawer;
         private Label _drawerTitle;
-        private Label _secServer, _secBlender, _secPipeline, _secUpdate;
-        private Toggle _togAutoStartMcp, _togAutoStartBlender, _togBakeProc, _togAutoAnim, _togAutoPrefab, _togAutoSpawn, _togVerbose, _togAutoCheckUpdate;
-        private IntegerField _fieldMcpPort, _fieldBlenderPort;
+        private Label _secServer, _secBlender, _secPipeline, _secGuardrails, _secUpdate;
+        private Toggle _togAutoStartMcp, _togAutoFallbackPort, _togKeepAliveUnfocused;
+        private Toggle _togAutoStartBlender;
+        private Toggle _togAutoUv, _togBakeProc, _togAutoAnim, _togAutoPrefab, _togAutoSpawn, _togReuseInstance, _togKeepBlend;
+        private Toggle _togAutoDecimate, _togProtectMats, _togAllowPython, _togRestrictOutput, _togVerbose, _togAutoCheckUpdate;
+        private IntegerField _fieldMcpPort, _fieldToolTimeout, _fieldBlenderPort, _fieldMaxPolyWarn;
         private TextField _fieldBlenderExe, _fieldOutputFolder;
-        private Button _btnBrowseBlender, _btnApplyPorts, _btnDrawerCheckUpdate, _btnResetDefaults;
-        private DropdownField _popupBakeRes;
+        private Button _btnBrowseBlender, _btnRescanBlender, _btnDrawerDownloadBlender, _btnChooseOutputFolder, _btnApplyPorts, _btnDrawerCheckUpdate, _btnResetDefaults;
+        private DropdownField _popupPreviewRes, _popupPreviewSamples, _popupCollider, _popupRig, _popupBakeRes;
         private Label _drawerUpdateStatusLabel;
 
         [MenuItem("Window/Unity Blender MCP", false, 200)]
@@ -472,6 +476,12 @@ namespace UnityBlenderMcp.Editor.UI
             _openGuiBtn.AddToClassList("btn");
             bBtns.Add(_openGuiBtn);
 
+            _workspaceDownloadBlenderBtn = new Button(() => Application.OpenURL(BlenderDownloadUrl));
+            _workspaceDownloadBlenderBtn.AddToClassList("btn");
+            _workspaceDownloadBlenderBtn.AddToClassList("btn--success");
+            _workspaceDownloadBlenderBtn.AddToClassList("is-hidden");
+            bBtns.Add(_workspaceDownloadBlenderBtn);
+
             blenderCard.Add(bBtns);
             row.Add(blenderCard);
             scroll.Add(row);
@@ -522,6 +532,11 @@ namespace UnityBlenderMcp.Editor.UI
                     "Previews",
                     $"preview_{DateTime.Now:yyyyMMdd_HHmmss}.png");
 
+                var curSettings = UnityBlenderMcpSettings.Instance;
+                int previewRes = curSettings.previewResolution;
+                int previewSamples = curSettings.previewSamples;
+                int timeoutMs = curSettings.GetToolTimeoutMs();
+
                 ThreadPool.QueueUserWorkItem(_ =>
                 {
                     string savedPath = null;
@@ -530,8 +545,14 @@ namespace UnityBlenderMcp.Editor.UI
                     {
                         var res = BlenderProcessManager.CallRpc(
                             "render_preview",
-                            new Dictionary<string, object> { ["output_path"] = outPath },
-                            timeoutMs: 180000);
+                            new Dictionary<string, object>
+                            {
+                                ["output_path"] = outPath,
+                                ["width"] = previewRes,
+                                ["height"] = previewRes,
+                                ["samples"] = previewSamples
+                            },
+                            timeoutMs: timeoutMs);
                         savedPath = MiniJson.GetString(res, "preview_path", outPath);
                     }
                     catch (Exception ex)
@@ -972,7 +993,7 @@ namespace UnityBlenderMcp.Editor.UI
             var body = new ScrollView(ScrollViewMode.Vertical);
             body.AddToClassList("drawer__body");
 
-            // Section 1: Server
+            // Section 1: Server & Network
             _secServer = new Label();
             _secServer.AddToClassList("drawer__section");
             body.Add(_secServer);
@@ -982,22 +1003,36 @@ namespace UnityBlenderMcp.Editor.UI
             body.Add(_togAutoStartMcp);
 
             _fieldMcpPort = new IntegerField { value = settings.mcpPort };
-            _fieldMcpPort.RegisterValueChangedCallback(e => { settings.mcpPort = e.newValue; settings.Save(); });
+            _fieldMcpPort.RegisterValueChangedCallback(e => { settings.mcpPort = Math.Max(1024, Math.Min(65535, e.newValue)); settings.Save(); });
             body.Add(_fieldMcpPort);
+
+            _togAutoFallbackPort = new Toggle { value = settings.autoFallbackPort };
+            _togAutoFallbackPort.RegisterValueChangedCallback(e => { settings.autoFallbackPort = e.newValue; settings.Save(); });
+            body.Add(_togAutoFallbackPort);
+
+            _fieldToolTimeout = new IntegerField { value = settings.toolTimeoutSeconds };
+            _fieldToolTimeout.RegisterValueChangedCallback(e => { settings.toolTimeoutSeconds = Math.Max(0, e.newValue); settings.Save(); });
+            body.Add(_fieldToolTimeout);
+
+            _togKeepAliveUnfocused = new Toggle { value = settings.keepAliveWhenUnfocused };
+            _togKeepAliveUnfocused.RegisterValueChangedCallback(e => { settings.keepAliveWhenUnfocused = e.newValue; settings.Save(); });
+            body.Add(_togKeepAliveUnfocused);
 
             _btnApplyPorts = new Button(() =>
             {
                 McpHttpServer.Stop(false);
-                McpHttpServer.Start();
+                bool ok = McpHttpServer.Start();
                 RefreshLiveState(true);
                 RefreshConfigPreview();
-                ShowToast(Localization.Tf("msg_server_restarted", McpHttpServer.EndpointUrl));
+                ShowToast(
+                    ok ? Localization.Tf("msg_server_restarted", McpHttpServer.EndpointUrl) : SummarizeError(McpHttpServer.LastError),
+                    isError: !ok);
             });
             _btnApplyPorts.AddToClassList("btn");
             _btnApplyPorts.AddToClassList("btn--primary");
             body.Add(_btnApplyPorts);
 
-            // Section 2: Blender
+            // Section 2: Headless Blender Engine
             _secBlender = new Label();
             _secBlender.AddToClassList("drawer__section");
             body.Add(_secBlender);
@@ -1007,12 +1042,15 @@ namespace UnityBlenderMcp.Editor.UI
             body.Add(_togAutoStartBlender);
 
             _fieldBlenderPort = new IntegerField { value = settings.blenderDaemonPort };
-            _fieldBlenderPort.RegisterValueChangedCallback(e => { settings.blenderDaemonPort = e.newValue; settings.Save(); });
+            _fieldBlenderPort.RegisterValueChangedCallback(e => { settings.blenderDaemonPort = Math.Max(1024, Math.Min(65535, e.newValue)); settings.Save(); });
             body.Add(_fieldBlenderPort);
 
             _fieldBlenderExe = new TextField { value = settings.blenderExecutablePath ?? "" };
             _fieldBlenderExe.RegisterValueChangedCallback(e => { settings.blenderExecutablePath = e.newValue; settings.Save(); RefreshLiveState(false); });
             body.Add(_fieldBlenderExe);
+
+            var blenderBtnRow = new VisualElement();
+            blenderBtnRow.AddToClassList("btn-row");
 
             _btnBrowseBlender = new Button(() =>
             {
@@ -1026,16 +1064,91 @@ namespace UnityBlenderMcp.Editor.UI
                 }
             });
             _btnBrowseBlender.AddToClassList("btn");
-            body.Add(_btnBrowseBlender);
+            _btnBrowseBlender.AddToClassList("btn--mini");
+            blenderBtnRow.Add(_btnBrowseBlender);
 
-            // Section 3: Auto-Assembly Pipeline
+            _btnRescanBlender = new Button(() =>
+            {
+                string found = BlenderLocator.ResolveBlenderPath("");
+                if (!string.IsNullOrEmpty(found))
+                {
+                    settings.blenderExecutablePath = found;
+                    settings.Save();
+                    _fieldBlenderExe.SetValueWithoutNotify(found);
+                    RefreshLiveState(false);
+                    ShowToast(Localization.Tf("msg_blender_found", found));
+                }
+                else
+                {
+                    ShowToast(Localization.T("msg_blender_not_found"), isError: true);
+                }
+            });
+            _btnRescanBlender.AddToClassList("btn");
+            _btnRescanBlender.AddToClassList("btn--mini");
+            blenderBtnRow.Add(_btnRescanBlender);
+
+            _btnDrawerDownloadBlender = new Button(() => Application.OpenURL(BlenderDownloadUrl));
+            _btnDrawerDownloadBlender.AddToClassList("btn");
+            _btnDrawerDownloadBlender.AddToClassList("btn--success");
+            _btnDrawerDownloadBlender.AddToClassList("btn--mini");
+            blenderBtnRow.Add(_btnDrawerDownloadBlender);
+            body.Add(blenderBtnRow);
+
+            var previewResChoices = new List<string> { "512", "768", "1024" };
+            string curPrevRes = previewResChoices.Contains(settings.previewResolution.ToString()) ? settings.previewResolution.ToString() : "768";
+            _popupPreviewRes = new DropdownField(previewResChoices, curPrevRes);
+            _popupPreviewRes.RegisterValueChangedCallback(e =>
+            {
+                if (int.TryParse(e.newValue, out int v)) { settings.previewResolution = v; settings.Save(); }
+            });
+            body.Add(_popupPreviewRes);
+
+            var previewSampleChoices = new List<string> { "16", "24", "48" };
+            string curPrevSamp = previewSampleChoices.Contains(settings.previewSamples.ToString()) ? settings.previewSamples.ToString() : "24";
+            _popupPreviewSamples = new DropdownField(previewSampleChoices, curPrevSamp);
+            _popupPreviewSamples.RegisterValueChangedCallback(e =>
+            {
+                if (int.TryParse(e.newValue, out int v)) { settings.previewSamples = v; settings.Save(); }
+            });
+            body.Add(_popupPreviewSamples);
+
+            // Section 3: Output & Auto-Assembly Pipeline
             _secPipeline = new Label();
             _secPipeline.AddToClassList("drawer__section");
             body.Add(_secPipeline);
 
             _fieldOutputFolder = new TextField { value = settings.defaultOutputFolder };
-            _fieldOutputFolder.RegisterValueChangedCallback(e => { settings.defaultOutputFolder = e.newValue; settings.Save(); });
+            _fieldOutputFolder.RegisterValueChangedCallback(e =>
+            {
+                settings.defaultOutputFolder = e.newValue;
+                settings.Save();
+            });
             body.Add(_fieldOutputFolder);
+
+            _btnChooseOutputFolder = new Button(() => ChooseOutputFolderFromDisk(settings));
+            _btnChooseOutputFolder.AddToClassList("btn");
+            _btnChooseOutputFolder.AddToClassList("btn--mini");
+            body.Add(_btnChooseOutputFolder);
+
+            var colliderChoices = new List<string> { "none", "box", "capsule", "mesh" };
+            string curCollider = colliderChoices.Contains((settings.defaultColliderType ?? "").ToLowerInvariant())
+                ? settings.defaultColliderType.ToLowerInvariant()
+                : "none";
+            _popupCollider = new DropdownField(colliderChoices, curCollider);
+            _popupCollider.RegisterValueChangedCallback(e => { settings.defaultColliderType = e.newValue; settings.Save(); });
+            body.Add(_popupCollider);
+
+            var rigChoices = new List<string> { "auto", "none", "generic", "humanoid" };
+            string curRig = rigChoices.Contains((settings.defaultRigType ?? "").ToLowerInvariant())
+                ? settings.defaultRigType.ToLowerInvariant()
+                : "auto";
+            _popupRig = new DropdownField(rigChoices, curRig);
+            _popupRig.RegisterValueChangedCallback(e => { settings.defaultRigType = e.newValue; settings.Save(); });
+            body.Add(_popupRig);
+
+            _togAutoUv = new Toggle { value = settings.autoUvMissing };
+            _togAutoUv.RegisterValueChangedCallback(e => { settings.autoUvMissing = e.newValue; settings.Save(); });
+            body.Add(_togAutoUv);
 
             _togBakeProc = new Toggle { value = settings.autoBakeProceduralTextures };
             _togBakeProc.RegisterValueChangedCallback(e => { settings.autoBakeProceduralTextures = e.newValue; settings.Save(); });
@@ -1067,11 +1180,44 @@ namespace UnityBlenderMcp.Editor.UI
             _togAutoSpawn.RegisterValueChangedCallback(e => { settings.autoSpawnInScene = e.newValue; settings.Save(); });
             body.Add(_togAutoSpawn);
 
+            _togReuseInstance = new Toggle { value = settings.reuseExistingSceneInstance };
+            _togReuseInstance.RegisterValueChangedCallback(e => { settings.reuseExistingSceneInstance = e.newValue; settings.Save(); });
+            body.Add(_togReuseInstance);
+
+            _togKeepBlend = new Toggle { value = settings.keepBlendSourceBackup };
+            _togKeepBlend.RegisterValueChangedCallback(e => { settings.keepBlendSourceBackup = e.newValue; settings.Save(); });
+            body.Add(_togKeepBlend);
+
+            // Section 4: AI Guardrails & High-Poly Controls
+            _secGuardrails = new Label();
+            _secGuardrails.AddToClassList("drawer__section");
+            body.Add(_secGuardrails);
+
+            _fieldMaxPolyWarn = new IntegerField { value = settings.maxPolycountWarning };
+            _fieldMaxPolyWarn.RegisterValueChangedCallback(e => { settings.maxPolycountWarning = Math.Max(0, e.newValue); settings.Save(); });
+            body.Add(_fieldMaxPolyWarn);
+
+            _togAutoDecimate = new Toggle { value = settings.autoDecimateOverBudget };
+            _togAutoDecimate.RegisterValueChangedCallback(e => { settings.autoDecimateOverBudget = e.newValue; settings.Save(); });
+            body.Add(_togAutoDecimate);
+
+            _togProtectMats = new Toggle { value = settings.protectExistingMaterials };
+            _togProtectMats.RegisterValueChangedCallback(e => { settings.protectExistingMaterials = e.newValue; settings.Save(); });
+            body.Add(_togProtectMats);
+
+            _togAllowPython = new Toggle { value = settings.allowArbitraryPython };
+            _togAllowPython.RegisterValueChangedCallback(e => { settings.allowArbitraryPython = e.newValue; settings.Save(); });
+            body.Add(_togAllowPython);
+
+            _togRestrictOutput = new Toggle { value = settings.restrictOutputToRoot };
+            _togRestrictOutput.RegisterValueChangedCallback(e => { settings.restrictOutputToRoot = e.newValue; settings.Save(); });
+            body.Add(_togRestrictOutput);
+
             _togVerbose = new Toggle { value = settings.verboseLogging };
             _togVerbose.RegisterValueChangedCallback(e => { settings.verboseLogging = e.newValue; settings.Save(); });
             body.Add(_togVerbose);
 
-            // Section 4: Updates
+            // Section 5: Updates
             _secUpdate = new Label();
             _secUpdate.AddToClassList("drawer__section");
             body.Add(_secUpdate);
@@ -1084,9 +1230,12 @@ namespace UnityBlenderMcp.Editor.UI
             _drawerUpdateStatusLabel.AddToClassList("card__sub");
             body.Add(_drawerUpdateStatusLabel);
 
+            var footerDrawerBtns = new VisualElement();
+            footerDrawerBtns.AddToClassList("btn-row");
+
             _btnDrawerCheckUpdate = new Button(() => UpdateChecker.CheckForUpdatesAsync(manual: true));
             _btnDrawerCheckUpdate.AddToClassList("btn");
-            body.Add(_btnDrawerCheckUpdate);
+            footerDrawerBtns.Add(_btnDrawerCheckUpdate);
 
             _btnResetDefaults = new Button(() =>
             {
@@ -1096,10 +1245,39 @@ namespace UnityBlenderMcp.Editor.UI
             });
             _btnResetDefaults.AddToClassList("btn");
             _btnResetDefaults.AddToClassList("btn--danger");
-            body.Add(_btnResetDefaults);
+            footerDrawerBtns.Add(_btnResetDefaults);
+            body.Add(footerDrawerBtns);
 
             _drawer.Add(body);
             parent.Add(_drawer);
+        }
+
+        private void ChooseOutputFolderFromDisk(UnityBlenderMcpSettings settings)
+        {
+            string assetsDisk = Path.GetFullPath(Application.dataPath).Replace('\\', '/').TrimEnd('/');
+            string currentFull = Path.GetFullPath(UnityBlenderMcpSettings.NormalizeOutputFolder(settings.defaultOutputFolder));
+            string startDir = Directory.Exists(currentFull) ? currentFull : assetsDisk;
+
+            string picked = EditorUtility.OpenFolderPanel(Localization.T("btn_choose_folder"), startDir, "");
+            if (string.IsNullOrEmpty(picked)) return;
+
+            string pickedNorm = Path.GetFullPath(picked).Replace('\\', '/').TrimEnd('/');
+            if (pickedNorm.Equals(assetsDisk, StringComparison.OrdinalIgnoreCase))
+            {
+                settings.defaultOutputFolder = "Assets";
+            }
+            else if (pickedNorm.StartsWith(assetsDisk + "/", StringComparison.OrdinalIgnoreCase))
+            {
+                settings.defaultOutputFolder = "Assets" + pickedNorm.Substring(assetsDisk.Length);
+            }
+            else
+            {
+                ShowToast(Localization.T("msg_folder_outside_assets"), isError: true);
+                return;
+            }
+
+            settings.Save();
+            _fieldOutputFolder?.SetValueWithoutNotify(settings.defaultOutputFolder);
         }
 
         private void SyncDrawerFromSettings()
@@ -1107,15 +1285,33 @@ namespace UnityBlenderMcp.Editor.UI
             var settings = UnityBlenderMcpSettings.Instance;
             _togAutoStartMcp?.SetValueWithoutNotify(settings.autoStartMcpServer);
             _fieldMcpPort?.SetValueWithoutNotify(settings.mcpPort);
+            _togAutoFallbackPort?.SetValueWithoutNotify(settings.autoFallbackPort);
+            _fieldToolTimeout?.SetValueWithoutNotify(settings.toolTimeoutSeconds);
+            _togKeepAliveUnfocused?.SetValueWithoutNotify(settings.keepAliveWhenUnfocused);
+
             _togAutoStartBlender?.SetValueWithoutNotify(settings.autoStartBlenderOnDemand);
             _fieldBlenderPort?.SetValueWithoutNotify(settings.blenderDaemonPort);
             _fieldBlenderExe?.SetValueWithoutNotify(settings.blenderExecutablePath ?? "");
+            _popupPreviewRes?.SetValueWithoutNotify(settings.previewResolution.ToString());
+            _popupPreviewSamples?.SetValueWithoutNotify(settings.previewSamples.ToString());
+
             _fieldOutputFolder?.SetValueWithoutNotify(UnityBlenderMcpSettings.NormalizeOutputFolder(settings.defaultOutputFolder));
+            _popupCollider?.SetValueWithoutNotify((settings.defaultColliderType ?? "none").ToLowerInvariant());
+            _popupRig?.SetValueWithoutNotify((settings.defaultRigType ?? "auto").ToLowerInvariant());
+            _togAutoUv?.SetValueWithoutNotify(settings.autoUvMissing);
             _togBakeProc?.SetValueWithoutNotify(settings.autoBakeProceduralTextures);
             _popupBakeRes?.SetValueWithoutNotify(settings.defaultBakeResolution.ToString());
             _togAutoAnim?.SetValueWithoutNotify(settings.autoBuildAnimator);
             _togAutoPrefab?.SetValueWithoutNotify(settings.autoCreatePrefab);
             _togAutoSpawn?.SetValueWithoutNotify(settings.autoSpawnInScene);
+            _togReuseInstance?.SetValueWithoutNotify(settings.reuseExistingSceneInstance);
+            _togKeepBlend?.SetValueWithoutNotify(settings.keepBlendSourceBackup);
+
+            _fieldMaxPolyWarn?.SetValueWithoutNotify(settings.maxPolycountWarning);
+            _togAutoDecimate?.SetValueWithoutNotify(settings.autoDecimateOverBudget);
+            _togProtectMats?.SetValueWithoutNotify(settings.protectExistingMaterials);
+            _togAllowPython?.SetValueWithoutNotify(settings.allowArbitraryPython);
+            _togRestrictOutput?.SetValueWithoutNotify(settings.restrictOutputToRoot);
             _togVerbose?.SetValueWithoutNotify(settings.verboseLogging);
             _togAutoCheckUpdate?.SetValueWithoutNotify(settings.autoCheckUpdatesOnStartup);
         }
@@ -1321,6 +1517,7 @@ namespace UnityBlenderMcp.Editor.UI
             _kvBlenderExeKey.text = Localization.T("label_blender_exe");
             _stopBlenderBtn.text = Localization.T("btn_stop_blender");
             _openGuiBtn.text = Localization.T("btn_open_gui");
+            _workspaceDownloadBlenderBtn.text = Localization.T("btn_download_blender");
 
             _cardQuickTitle.text = Localization.T("card_quick_title");
             _cardQuickSub.text = Localization.T("card_quick_sub");
@@ -1372,23 +1569,43 @@ namespace UnityBlenderMcp.Editor.UI
             _secServer.text = Localization.T("drawer_sec_server");
             _secBlender.text = Localization.T("drawer_sec_blender");
             _secPipeline.text = Localization.T("drawer_sec_pipeline");
+            _secGuardrails.text = Localization.T("drawer_sec_guardrails");
             _secUpdate.text = Localization.T("drawer_sec_update");
 
             _togAutoStartMcp.label = Localization.T("set_auto_start_mcp");
             _fieldMcpPort.label = Localization.T("set_mcp_port");
+            _togAutoFallbackPort.label = Localization.T("set_auto_fallback_port");
+            _fieldToolTimeout.label = Localization.T("set_tool_timeout");
+            _togKeepAliveUnfocused.label = Localization.T("set_keep_alive_unfocused");
             _btnApplyPorts.text = Localization.T("set_apply_restart");
 
             _togAutoStartBlender.label = Localization.T("set_auto_start_blender");
             _fieldBlenderPort.label = Localization.T("set_blender_port");
             _fieldBlenderExe.label = Localization.T("set_blender_exe");
             _btnBrowseBlender.text = Localization.T("btn_browse");
+            _btnRescanBlender.text = Localization.T("btn_rescan_blender");
+            _btnDrawerDownloadBlender.text = Localization.T("btn_download_blender");
+            _popupPreviewRes.label = Localization.T("set_preview_res");
+            _popupPreviewSamples.label = Localization.T("set_preview_samples");
 
             _fieldOutputFolder.label = Localization.T("set_output_folder");
+            _btnChooseOutputFolder.text = Localization.T("btn_choose_folder");
+            _popupCollider.label = Localization.T("set_default_collider");
+            _popupRig.label = Localization.T("set_default_rig");
+            _togAutoUv.label = Localization.T("set_auto_uv");
             _togBakeProc.label = Localization.T("set_bake_procedural");
             _popupBakeRes.label = Localization.T("set_bake_res");
             _togAutoAnim.label = Localization.T("set_auto_animator");
             _togAutoPrefab.label = Localization.T("set_auto_prefab");
             _togAutoSpawn.label = Localization.T("set_auto_spawn");
+            _togReuseInstance.label = Localization.T("set_reuse_instance");
+            _togKeepBlend.label = Localization.T("set_keep_blend");
+
+            _fieldMaxPolyWarn.label = Localization.T("set_max_poly_warn");
+            _togAutoDecimate.label = Localization.T("set_auto_decimate");
+            _togProtectMats.label = Localization.T("set_protect_mats");
+            _togAllowPython.label = Localization.T("set_allow_python");
+            _togRestrictOutput.label = Localization.T("set_restrict_output");
             _togVerbose.label = Localization.T("set_verbose_logs");
             _togAutoCheckUpdate.label = Localization.T("set_auto_check_update");
             _btnDrawerCheckUpdate.text = Localization.T("check_update");
@@ -1441,6 +1658,7 @@ namespace UnityBlenderMcp.Editor.UI
             if (!_isStartingBlender)
                 _warmupBlenderBtn.text = Localization.T(_blenderRunningCached ? "btn_restart_blender" : "btn_warmup_blender");
             _stopBlenderBtn.EnableInClassList("is-hidden", !_blenderRunningCached);
+            _workspaceDownloadBlenderBtn.EnableInClassList("is-hidden", !string.IsNullOrEmpty(blenderExe));
 
             // Footer live stats
             _footerCallsVal.text = $"{Localization.T("footer_calls")}: {McpHttpServer.TotalToolCalls}";

@@ -49,7 +49,8 @@ namespace UnityBlenderMcp.Editor.Server
                     "Execute Python code using Blender's bpy, bmesh, mathutils, and helpers modules directly inside the hidden headless Blender daemon. Use this for procedural modeling, modifiers, sculpting, rigging, shaders, and animation. Assign a JSON-serializable value to `result` to return structured data.",
                     Schema(new Dictionary<string, object>
                     {
-                        ["code"] = Prop("string", "Python source code to execute on Blender's main thread.")
+                        ["code"] = Prop("string", "Python source code to execute on Blender's main thread."),
+                        ["timeout_sec"] = Prop("integer", "Optional timeout override in seconds (0 = unlimited for very large scripts).")
                     }, "code")),
 
                 Tool("blender_create_primitive",
@@ -86,13 +87,14 @@ namespace UnityBlenderMcp.Editor.Server
                     }, "name")),
 
                 Tool("blender_bake_textures",
-                    "Bake procedural Blender shader nodes on a mesh object to PNG PBR maps (albedo, roughness, normal, emission, ao) headlessly using Cycles CPU.",
+                    "Bake procedural Blender shader nodes on a mesh object to PNG PBR maps (albedo, metallic, roughness, normal, emission, ao) headlessly using Cycles CPU.",
                     Schema(new Dictionary<string, object>
                     {
                         ["object_name"] = Prop("string", "Name of the Blender mesh object to bake."),
                         ["resolution"] = Prop("integer", "Texture width/height in pixels (default: 1024)."),
-                        ["maps"] = ArrayProp("string", "List of maps to bake, e.g. [\"albedo\", \"roughness\", \"normal\", \"ao\", \"emission\"]."),
-                        ["output_dir"] = Prop("string", "Optional output folder path.")
+                        ["maps"] = ArrayProp("string", "List of maps to bake, e.g. [\"albedo\", \"metallic\", \"roughness\", \"normal\", \"ao\", \"emission\"]."),
+                        ["output_dir"] = Prop("string", "Optional output folder path."),
+                        ["timeout_sec"] = Prop("integer", "Optional timeout override in seconds (0 = unlimited for 4K bakes).")
                     }, "object_name")),
 
                 Tool("blender_create_animation_action",
@@ -131,7 +133,10 @@ namespace UnityBlenderMcp.Editor.Server
                         ["auto_build_animator"] = Prop("boolean", "Automatically create and wire an AnimatorController state machine when animations exist (default: true)."),
                         ["animator_spec"] = Prop("object", "Optional custom Animator state machine definition ({parameters, states, transitions, default_state})."),
                         ["create_prefab"] = Prop("boolean", "Create a ready-to-use .prefab asset (default: true)."),
-                        ["collider_type"] = Prop("string", "Collider to add on the Prefab: 'none' (default), 'box', 'capsule', or 'mesh'."),
+                        ["collider_type"] = Prop("string", "Collider to add on the Prefab: 'none', 'box', 'capsule', or 'mesh' (defaults to plugin setting)."),
+                        ["target_max_triangles"] = Prop("integer", "Optional auto-decimate target triangle budget before export (0 = keep full geometry)."),
+                        ["replace_existing"] = Prop("boolean", "Reuse existing scene instance of the same Prefab on re-export (default from settings)."),
+                        ["timeout_sec"] = Prop("integer", "Optional timeout override in seconds (0 = unlimited for huge models)."),
                         ["spawn_in_scene"] = Prop("boolean", "Instantiate the finished Prefab into the active Unity scene (default: true)."),
                         ["position"] = ArrayProp("number", "Scene spawn position [x, y, z]."),
                         ["rotation"] = ArrayProp("number", "Scene spawn Euler rotation [x, y, z]."),
@@ -224,28 +229,43 @@ namespace UnityBlenderMcp.Editor.Server
                     return BlenderProcessManager.CallRpc("get_scene_info");
 
                 case "blender_execute_python":
-                    return BlenderProcessManager.CallRpc("execute_python", args, timeoutMs: 300000);
+                {
+                    var settings = UnityBlenderMcpSettings.Instance;
+                    if (!settings.allowArbitraryPython)
+                        throw new InvalidOperationException("blender_execute_python is disabled in Unity Blender MCP Settings (AI Guardrails).");
+                    int timeoutMs = settings.GetToolTimeoutMs(args.ContainsKey("timeout_sec") ? MiniJson.GetInt(args, "timeout_sec", -1) : -1);
+                    return BlenderProcessManager.CallRpc("execute_python", args, timeoutMs: timeoutMs);
+                }
 
                 case "blender_create_primitive":
-                    return BlenderProcessManager.CallRpc("create_primitive", args);
+                    return BlenderProcessManager.CallRpc("create_primitive", args, timeoutMs: UnityBlenderMcpSettings.Instance.GetToolTimeoutMs());
 
                 case "blender_create_material":
-                    return BlenderProcessManager.CallRpc("create_material", args);
+                    return BlenderProcessManager.CallRpc("create_material", args, timeoutMs: UnityBlenderMcpSettings.Instance.GetToolTimeoutMs());
 
                 case "blender_bake_textures":
-                    return BlenderProcessManager.CallRpc("bake_textures", args, timeoutMs: 300000);
+                {
+                    var settings = UnityBlenderMcpSettings.Instance;
+                    int timeoutMs = settings.GetToolTimeoutMs(args.ContainsKey("timeout_sec") ? MiniJson.GetInt(args, "timeout_sec", -1) : -1);
+                    return BlenderProcessManager.CallRpc("bake_textures", args, timeoutMs: timeoutMs);
+                }
 
                 case "blender_create_animation_action":
-                    return BlenderProcessManager.CallRpc("create_animation_action", args);
+                    return BlenderProcessManager.CallRpc("create_animation_action", args, timeoutMs: UnityBlenderMcpSettings.Instance.GetToolTimeoutMs());
 
                 case "blender_render_preview":
                 {
+                    var settings = UnityBlenderMcpSettings.Instance;
                     string previewOut = Path.Combine(
                         UnityBlenderMcpSettings.GetBlenderWorkspaceDir(),
                         "Previews",
                         $"preview_{DateTime.Now:yyyyMMdd_HHmmss}.png");
                     var rpcArgs = new Dictionary<string, object>(args) { ["output_path"] = previewOut };
-                    return BlenderProcessManager.CallRpc("render_preview", rpcArgs, timeoutMs: 180000);
+                    if (!rpcArgs.ContainsKey("width")) rpcArgs["width"] = settings.previewResolution;
+                    if (!rpcArgs.ContainsKey("height")) rpcArgs["height"] = settings.previewResolution;
+                    if (!rpcArgs.ContainsKey("samples")) rpcArgs["samples"] = settings.previewSamples;
+                    int timeoutMs = settings.GetToolTimeoutMs(args.ContainsKey("timeout_sec") ? MiniJson.GetInt(args, "timeout_sec", -1) : -1);
+                    return BlenderProcessManager.CallRpc("render_preview", rpcArgs, timeoutMs: timeoutMs);
                 }
 
                 case "export_to_unity":
@@ -292,7 +312,14 @@ namespace UnityBlenderMcp.Editor.Server
                 ["default_lit_shader"] = RenderPipelineDetector.GetDefaultLitShader(rp)?.name ?? "Standard",
                 ["active_scene"] = SceneManager.GetActiveScene().path,
                 ["default_output_folder"] = settings.defaultOutputFolder,
-                ["mcp_port"] = settings.mcpPort,
+                ["default_collider_type"] = settings.defaultColliderType,
+                ["default_rig_type"] = settings.defaultRigType,
+                ["max_polycount_warning"] = settings.maxPolycountWarning,
+                ["tool_timeout_seconds"] = settings.toolTimeoutSeconds,
+                ["protect_existing_materials"] = settings.protectExistingMaterials,
+                ["allow_arbitrary_python"] = settings.allowArbitraryPython,
+                ["restrict_output_to_root"] = settings.restrictOutputToRoot,
+                ["mcp_port"] = McpHttpServer.ActivePort > 0 ? McpHttpServer.ActivePort : settings.mcpPort,
                 ["blender_port"] = settings.blenderDaemonPort,
                 ["blender_executable"] = blenderExe ?? "",
                 ["blender_running"] = blenderAlive,

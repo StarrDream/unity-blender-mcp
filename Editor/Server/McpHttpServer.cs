@@ -59,6 +59,7 @@ namespace UnityBlenderMcp.Editor.Server
         static McpHttpServer()
         {
             AssemblyReloadEvents.beforeAssemblyReload += OnBeforeAssemblyReload;
+            AppDomain.CurrentDomain.DomainUnload += OnDomainUnload;
             EditorApplication.quitting += OnEditorQuitting;
 
             if (UnityBlenderMcpSettings.Instance.autoStartMcpServer)
@@ -69,8 +70,13 @@ namespace UnityBlenderMcp.Editor.Server
 
         private static void OnBeforeAssemblyReload()
         {
-            // Stop HTTP listener cleanly so port is freed immediately across domain reload,
-            // while keeping the headless Blender daemon alive for fast continuation!
+            // Stop HTTP listener cleanly (including Abort + Join) so port is freed immediately
+            // across domain reload, while keeping the headless Blender daemon alive for fast continuation.
+            Stop(stopBlenderDaemon: false);
+        }
+
+        private static void OnDomainUnload(object sender, EventArgs e)
+        {
             Stop(stopBlenderDaemon: false);
         }
 
@@ -87,72 +93,117 @@ namespace UnityBlenderMcp.Editor.Server
                 if (_running) return true;
 
                 var settings = UnityBlenderMcpSettings.Instance;
-                int port = settings.mcpPort;
-                try
+                int preferredPort = settings.mcpPort;
+                bool allowFallback = settings.autoFallbackPort;
+                int maxScan = allowFallback ? 20 : 1;
+
+                Exception lastEx = null;
+                HttpListener boundListener = null;
+                int boundPort = 0;
+
+                for (int offset = 0; offset < maxScan; offset++)
                 {
-                    HttpListener listener = null;
-                    try
+                    int candidatePort = preferredPort + offset;
+                    if (candidatePort <= 0 || candidatePort > 65535) continue;
+
+                    // Give the preferred port 3 quick retries (up to 450ms) in case the previous
+                    // AppDomain's socket is finishing teardown during a Unity domain reload.
+                    int attempts = offset == 0 ? 3 : 1;
+                    for (int attempt = 0; attempt < attempts; attempt++)
                     {
-                        listener = new HttpListener();
-                        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-                        listener.Prefixes.Add($"http://localhost:{port}/");
-                        listener.Start();
+                        if (TryBindListener(candidatePort, out boundListener, out lastEx))
+                        {
+                            boundPort = candidatePort;
+                            break;
+                        }
+                        if (attempt + 1 < attempts)
+                            Thread.Sleep(150);
                     }
-                    catch
-                    {
-                        // Fallback to 127.0.0.1 only if localhost prefix is restricted on Windows
-                        try { listener?.Close(); } catch { }
-                        listener = new HttpListener();
-                        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-                        listener.Start();
-                    }
-
-                    _listener = listener;
-                    _activePort = port;
-                    _running = true;
-                    _lastError = "";
-
-                    _listenThread = new Thread(ListenLoop)
-                    {
-                        IsBackground = true,
-                        Name = "UnityBlenderMcp.HttpListener"
-                    };
-                    _listenThread.Start();
-
-                    string rpName = RenderPipelineDetector.GetDisplayName(RenderPipelineDetector.Detect());
-                    ProjectRegistry.RegisterCurrentProject(port, settings.blenderDaemonPort, rpName, BlenderProcessManager.IsRunning);
-                    AddLog($"MCP HTTP server started on http://127.0.0.1:{port}/mcp ({rpName})");
-                    return true;
+                    if (boundListener != null)
+                        break;
                 }
-                catch (Exception ex)
+
+                if (boundListener == null)
                 {
-                    _lastError = ex.Message;
+                    _lastError = lastEx != null ? lastEx.Message : $"Unable to bind port {preferredPort}.";
                     _running = false;
-                    AddLog($"Failed to start MCP server on port {port}: {ex.Message}");
-                    Debug.LogWarning($"[UnityBlenderMcp] Failed to start MCP HTTP server on port {port}: {ex.Message}");
+                    AddLog($"Failed to start MCP server on port {preferredPort}: {_lastError}", "ERR");
+                    Debug.LogWarning($"[UnityBlenderMcp] Failed to start MCP HTTP server on port {preferredPort}: {_lastError}");
                     return false;
                 }
+
+                _listener = boundListener;
+                _activePort = boundPort;
+                _running = true;
+                _lastError = "";
+
+                _listenThread = new Thread(ListenLoop)
+                {
+                    IsBackground = true,
+                    Name = "UnityBlenderMcp.HttpListener"
+                };
+                _listenThread.Start();
+
+                string rpName = RenderPipelineDetector.GetDisplayName(RenderPipelineDetector.Detect());
+                ProjectRegistry.RegisterCurrentProject(boundPort, settings.blenderDaemonPort, rpName, BlenderProcessManager.PingDaemon(200, out _));
+                if (boundPort != preferredPort)
+                    AddLog($"Port {preferredPort} was busy; auto-switched MCP server to http://127.0.0.1:{boundPort}/mcp ({rpName})", "INFO");
+                else
+                    AddLog($"MCP HTTP server started on http://127.0.0.1:{boundPort}/mcp ({rpName})", "OK");
+                return true;
+            }
+        }
+
+        private static bool TryBindListener(int port, out HttpListener listener, out Exception error)
+        {
+            listener = null;
+            error = null;
+
+            // Bind 127.0.0.1 cleanly (avoids dual IPv4+IPv6 localhost lingering collisions in Mono HttpListener).
+            // Also try adding localhost if available, falling back to 127.0.0.1 only.
+            try
+            {
+                var l = new HttpListener();
+                l.Prefixes.Add($"http://127.0.0.1:{port}/");
+                l.Start();
+                listener = l;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+                return false;
             }
         }
 
         public static void Stop(bool stopBlenderDaemon = false)
         {
+            Thread threadToJoin = null;
             lock (StateLock)
             {
                 _running = false;
-                try
-                {
-                    _listener?.Stop();
-                    _listener?.Close();
-                }
-                catch { /* Ignore listener shutdown race */ }
+                var listener = _listener;
                 _listener = null;
+                threadToJoin = _listenThread;
+                _listenThread = null;
+
+                if (listener != null)
+                {
+                    try { listener.Stop(); } catch { /* Ignore */ }
+                    try { listener.Abort(); } catch { /* Force-close active Mono sockets & keep-alive connections */ }
+                    try { listener.Close(); } catch { /* Ignore */ }
+                }
+            }
+
+            if (threadToJoin != null && threadToJoin.IsAlive && threadToJoin != Thread.CurrentThread)
+            {
+                try { threadToJoin.Join(1500); } catch { /* Ignore */ }
             }
 
             if (stopBlenderDaemon)
                 BlenderProcessManager.StopDaemon();
 
-            AddLog("MCP HTTP server stopped.");
+            AddLog("MCP HTTP server stopped.", "INFO");
         }
 
         public static List<string> GetRecentLogsSnapshot()
@@ -238,6 +289,7 @@ namespace UnityBlenderMcp.Editor.Server
 
                 if (ctx.Request.HttpMethod == "OPTIONS")
                 {
+                    ctx.Response.KeepAlive = false;
                     ctx.Response.StatusCode = 204;
                     ctx.Response.Close();
                     return;
@@ -287,6 +339,7 @@ namespace UnityBlenderMcp.Editor.Server
                     var rpcResponse = ProcessMcpRpc(rpcRequest, ctx.Request, ctx.Response);
                     if (rpcResponse == null)
                     {
+                        ctx.Response.KeepAlive = false;
                         ctx.Response.StatusCode = 202;
                         ctx.Response.Close();
                         return;
@@ -458,6 +511,7 @@ namespace UnityBlenderMcp.Editor.Server
         private static void WriteJsonResponse(HttpListenerResponse response, int statusCode, object payload)
         {
             byte[] bytes = Encoding.UTF8.GetBytes(MiniJson.Serialize(payload));
+            response.KeepAlive = false;
             response.StatusCode = statusCode;
             response.ContentType = "application/json; charset=utf-8";
             response.ContentLength64 = bytes.Length;

@@ -952,6 +952,7 @@ def export_for_unity(
     bake_procedural_materials: bool = True,
     bake_resolution: int = 1024,
     export_animations: bool = True,
+    target_max_triangles: int = 0,
 ) -> Dict[str, Any]:
     """
     Export current scene (or specified objects) as a Unity-calibrated FBX alongside
@@ -983,11 +984,43 @@ def export_for_unity(
 
     has_armature = any(o.type == "ARMATURE" for o in targets)
     mesh_targets = [o for o in targets if o.type == "MESH"]
+    export_warnings: List[str] = []
 
-    # Ensure UV maps, handle multi-user meshes, safely apply rotation/scale, and fix negative-scale normals
+    # Optional auto-decimation for huge models when target_max_triangles > 0
+    if target_max_triangles and target_max_triangles > 0 and mesh_targets:
+        total_tris_before = sum(
+            sum(max(1, len(p.vertices) - 2) for p in o.data.polygons)
+            for o in mesh_targets if o.data
+        )
+        if total_tris_before > target_max_triangles:
+            ratio = max(0.02, min(1.0, float(target_max_triangles) / float(total_tris_before)))
+            for obj in mesh_targets:
+                if not obj.data or len(obj.data.polygons) < 64:
+                    continue
+                try:
+                    if obj.data.users > 1:
+                        obj.data = obj.data.copy()
+                    mod = obj.modifiers.new(name="_UBM_AutoDecimate", type="DECIMATE")
+                    mod.decimate_type = "COLLAPSE"
+                    mod.ratio = ratio
+                    bpy.ops.object.select_all(action="DESELECT")
+                    obj.select_set(True)
+                    bpy.context.view_layer.objects.active = obj
+                    bpy.ops.object.modifier_apply(modifier=mod.name)
+                except Exception as exc:
+                    export_warnings.append(f"Auto-decimate skipped on '{obj.name}': {exc}")
+
+    # Ensure UV maps (skip auto Smart UV on ultra-dense >80k-poly meshes to avoid multi-minute hangs),
+    # handle multi-user meshes, safely apply rotation/scale, and fix negative-scale normals.
     for obj in mesh_targets:
-        if auto_uv_missing:
-            ensure_uv_map(obj)
+        if auto_uv_missing and obj.data and len(obj.data.uv_layers) == 0:
+            poly_count = len(obj.data.polygons)
+            if poly_count > 80000:
+                export_warnings.append(
+                    f"Skipped auto Smart UV on high-poly mesh '{obj.name}' ({poly_count} polys > 80,000) to avoid hangs; unwrap explicitly or use target_max_triangles."
+                )
+            else:
+                ensure_uv_map(obj)
         if apply_transforms and not has_armature:
             sx, sy, sz = float(obj.scale[0]), float(obj.scale[1]), float(obj.scale[2])
             has_negative_scale = (sx * sy * sz) < 0.0
@@ -1113,15 +1146,24 @@ def export_for_unity(
     elif len(animations_manifest) > 0:
         rig_type = "Generic"
 
+    total_verts = sum(len(o.data.vertices) for o in mesh_targets if o.data)
+    total_tris = sum(
+        sum(max(1, len(p.vertices) - 2) for p in o.data.polygons)
+        for o in mesh_targets if o.data
+    )
+
     manifest = {
         "fbx_path": fbx_path,
         "textures_dir": textures_dir,
         "blend_backup_path": blend_backup_path,
         "object_count": len(targets),
         "mesh_names": [o.name for o in mesh_targets],
+        "vertex_count": total_verts,
+        "triangle_count": total_tris,
         "has_armature": has_armature,
         "rig_type": rig_type,
         "materials": materials_manifest,
         "animations": animations_manifest,
+        "warnings": export_warnings,
     }
     return manifest
