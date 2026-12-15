@@ -271,8 +271,12 @@ namespace UnityBlenderMcp.Editor.Pipeline
             if (maskTex != null)
             {
                 SetTexIf(mat, "_MaskMap", maskTex);
+                SetFloatIf(mat, "_MetallicRemapMin", 0f);
+                SetFloatIf(mat, "_MetallicRemapMax", 1f);
                 SetFloatIf(mat, "_SmoothnessRemapMin", 0f);
                 SetFloatIf(mat, "_SmoothnessRemapMax", 1f);
+                SetFloatIf(mat, "_AORemapMin", 0f);
+                SetFloatIf(mat, "_AORemapMax", 1f);
                 mat.EnableKeyword("_MASKMAP");
             }
 

@@ -761,3 +761,31 @@
     margin-top: 8px;
     margin-bottom: 6px;
 }
+
+.drawer .unity-text-field,
+.drawer .unity-integer-field,
+.drawer .unity-popup-field {
+    flex-direction: column;
+    margin-bottom: 6px;
+}
+
+.drawer .unity-text-field > .unity-base-field__label,
+.drawer .unity-integer-field > .unity-base-field__label,
+.drawer .unity-popup-field > .unity-base-field__label {
+    min-width: 0;
+    margin-bottom: 3px;
+    font-size: 11px;
+    color: var(--ubm-text-secondary);
+}
+
+.drawer .unity-toggle {
+    margin-bottom: 4px;
+}
+
+.drawer .unity-toggle > .unity-base-field__label {
+    flex-grow: 1;
+    min-width: 0;
+    font-size: 11px;
+    color: var(--ubm-text);
+    white-space: normal;
+}

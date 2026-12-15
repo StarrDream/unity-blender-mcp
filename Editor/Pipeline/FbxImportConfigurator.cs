@@ -69,17 +69,24 @@ namespace UnityBlenderMcp.Editor.Pipeline
             // First reimport so Unity discovers defaultClipAnimations
             importer.SaveAndReimport();
 
-            // Configure loop flags on discovered clips
+            // Configure loop flags on discovered clips (deduplicating names after stripping Armature| prefix)
             var defaultClips = importer.defaultClipAnimations;
             if (defaultClips != null && defaultClips.Length > 0)
             {
                 var configured = new ModelImporterClipAnimation[defaultClips.Length];
+                var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < defaultClips.Length; i++)
                 {
                     var clip = defaultClips[i];
-                    // Strip Blender's "Armature|" prefix for cleaner clip names in Unity
                     string cleanName = CleanClipName(clip.name);
-                    clip.name = cleanName;
+                    string uniqueName = cleanName;
+                    int suffix = 1;
+                    while (!usedNames.Add(uniqueName))
+                    {
+                        uniqueName = $"{cleanName}_{suffix}";
+                        suffix++;
+                    }
+                    clip.name = uniqueName;
                     clip.loopTime = ResolveLoopHint(cleanName, clip.takeName, loopHints);
                     configured[i] = clip;
                 }

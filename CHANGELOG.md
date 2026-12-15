@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.1.2] - 2026-12-15
+
+### Fixed & Hardened
+- **No Duplicate `.fbm` Folders**: Switched FBX export `path_mode` from `COPY` to `AUTO` (`embed_textures=False`) so Unity no longer receives duplicate texture folders alongside `Textures/`.
+- **Multi-User Meshes, Negative Scale & Dirty Edit Mode**: `export_for_unity` now forces `OBJECT` mode, safely makes multi-user mesh datablocks single-user before `transform_apply`, unhides hidden targets, and automatically recalculates outward face normals whenever negative scale was applied (preventing inside-out meshes in Unity).
+- **Metallic Procedural Shader Baking**: `bake_pbr_textures` now temporarily zeroes `Principled BSDF -> Metallic` during `DIFFUSE` color baking so metallic procedural shaders (brass, gold, steel) bake their true albedo instead of pure black; also supports baking procedural `metallic` maps and per-channel baking of mixed image + procedural materials.
+- **Blender 4.4+/4.5 Slotted Actions**: `create_animation_action` now cleanly binds `action.slots` / `action_slot` on Blender 4.4+ while preserving compatibility with Blender 3.6–4.3.
+- **Auto-Restart Stale Headless Daemon After Upgrades**: `blender_daemon.py` now reports a SHA-256 `script_hash` in `/health`; `BlenderProcessManager` automatically restarts any stale background Blender process when the UPM package scripts are updated.
+- **Unity Import & Scene Polish**: Deduplicated cleaned FBX `AnimationClip` names, remapped both exact and sanitized material names plus fallback default slots, added HDRP `_MetallicRemap`/`_AORemap` bounds, reused existing scene Prefab instances on iterative re-export (`replace_existing=true`), synced MCP server version dynamically with `package.json`, added `127.0.0.1`-only `HttpListener` fallback on restricted Windows setups, and stacked Settings Drawer field labels for clean Chinese/English typography.
+
 ## [1.1.1] - 2026-12-15
 
 ### Fixed

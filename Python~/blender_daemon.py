@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import io
 import json
 import math
@@ -64,6 +65,20 @@ def _is_process_alive(pid: int) -> bool:
             return False
 
 
+def _compute_scripts_hash() -> str:
+    h = hashlib.sha256()
+    for fname in ("blender_daemon.py", "blender_helpers.py"):
+        fpath = os.path.join(SCRIPT_DIR, fname)
+        if os.path.isfile(fpath):
+            with open(fpath, "rb") as f:
+                h.update(f.read())
+    return h.hexdigest()[:16]
+
+
+class _ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+
+
 class _Task:
     __slots__ = ("method", "params", "event", "result", "error")
 
@@ -87,6 +102,7 @@ class BlenderDaemon:
         self._stop_event = threading.Event()
         self._server: Optional[ThreadingHTTPServer] = None
         self._start_time = time.time()
+        self._script_hash = _compute_scripts_hash()
         self._last_blend_path = os.path.join(self.workspace, "active_session.blend")
 
         # Initialize clean metric scene once on startup
@@ -104,6 +120,7 @@ class BlenderDaemon:
             return {
                 "ok": True,
                 "blender_version": ".".join(str(x) for x in bpy.app.version),
+                "script_hash": self._script_hash,
                 "pid": os.getpid(),
                 "uptime_sec": round(time.time() - self._start_time, 2),
                 "workspace": self.workspace,
@@ -319,7 +336,7 @@ class BlenderDaemon:
                 except Exception as exc:
                     self._send_json(400, {"ok": False, "error": f"Bad request: {exc}"})
 
-        self._server = ThreadingHTTPServer((self.host, self.port), Handler)
+        self._server = _ReusableThreadingHTTPServer((self.host, self.port), Handler)
         server_thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         server_thread.start()
 

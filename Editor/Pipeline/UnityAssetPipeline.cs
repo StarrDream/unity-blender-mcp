@@ -115,6 +115,8 @@ namespace UnityBlenderMcp.Editor.Pipeline
                             customShader);
 
                         materialMap[matName] = mat;
+                        if (!string.Equals(safeMat, matName, StringComparison.OrdinalIgnoreCase))
+                            materialMap[safeMat] = mat;
                         createdMaterialPaths.Add(matPath);
                     }
                 }
@@ -203,8 +205,11 @@ namespace UnityBlenderMcp.Editor.Pipeline
                         : AssetDatabase.LoadAssetAtPath<GameObject>(fbxAssetPath);
                     if (targetAsset != null)
                     {
+                        bool reuseExisting = MiniJson.GetBool(args, "replace_existing", true);
+                        bool explicitTransform = args.ContainsKey("position") || args.ContainsKey("rotation") || args.ContainsKey("scale");
                         var spawned = PrefabAssembler.SpawnInActiveScene(
-                            targetAsset, pos, rot, scl, assetName, MiniJson.GetString(args, "parent_path"));
+                            targetAsset, pos, rot, scl, assetName, MiniJson.GetString(args, "parent_path"),
+                            selectAndFrame: true, reuseExisting: reuseExisting, applyTransformOnReuse: explicitTransform);
                         spawnedObjectName = spawned.name;
                     }
                 }

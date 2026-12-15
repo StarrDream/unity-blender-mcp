@@ -23,7 +23,7 @@ namespace UnityBlenderMcp.Editor.Server
     public static class McpHttpServer
     {
         private const string ServerName = "unity-blender-mcp";
-        private const string ServerVersion = "1.0.0";
+        private static string ServerVersion => UpdateChecker.CurrentVersion;
         private const string DefaultProtocolVersion = "2024-11-05";
 
         private static readonly object StateLock = new object();
@@ -90,10 +90,22 @@ namespace UnityBlenderMcp.Editor.Server
                 int port = settings.mcpPort;
                 try
                 {
-                    var listener = new HttpListener();
-                    listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-                    listener.Prefixes.Add($"http://localhost:{port}/");
-                    listener.Start();
+                    HttpListener listener = null;
+                    try
+                    {
+                        listener = new HttpListener();
+                        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+                        listener.Prefixes.Add($"http://localhost:{port}/");
+                        listener.Start();
+                    }
+                    catch
+                    {
+                        // Fallback to 127.0.0.1 only if localhost prefix is restricted on Windows
+                        try { listener?.Close(); } catch { }
+                        listener = new HttpListener();
+                        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+                        listener.Start();
+                    }
 
                     _listener = listener;
                     _activePort = port;

@@ -28,6 +28,49 @@ def is_blender_4() -> bool:
     return get_blender_version_tuple()[0] >= 4
 
 
+def ensure_object_mode() -> None:
+    """Safely switch Blender back to OBJECT mode if currently in EDIT/POSE/SCULPT mode."""
+    bpy = _require_bpy()
+    try:
+        active = bpy.context.view_layer.objects.active
+        if active is not None and active.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+    except Exception:
+        pass
+
+
+def _ensure_selectable(obj) -> None:
+    """Ensure an object is visible in the viewport and selectable before ops."""
+    try:
+        obj.hide_viewport = False
+    except Exception:
+        pass
+    try:
+        obj.hide_set(False)
+    except Exception:
+        pass
+    try:
+        obj.hide_select = False
+    except Exception:
+        pass
+
+
+def recalculate_outward_normals(obj) -> None:
+    """Recalculate consistent outward-facing normals on a mesh object (fixes negative-scale flips)."""
+    import bmesh  # type: ignore
+
+    if obj is None or obj.type != "MESH" or not obj.data or len(obj.data.polygons) == 0:
+        return
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(obj.data)
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        bm.to_mesh(obj.data)
+        obj.data.update()
+    finally:
+        bm.free()
+
+
 def clear_scene(keep_camera_and_light: bool = False) -> Dict[str, Any]:
     """Reset the active Blender scene cleanly without leaving orphan datablocks."""
     bpy = _require_bpy()
@@ -194,6 +237,7 @@ def extract_material_metadata(mat) -> Dict[str, Any]:
         "double_sided": bool(mat.get("ubm_double_sided", False)) if hasattr(mat, "get") else False,
         "textures": {},
         "has_procedural_nodes": False,
+        "procedural_slots": [],
     }
 
     bsdf = _find_principled_bsdf(mat)
@@ -216,6 +260,7 @@ def extract_material_metadata(mat) -> Dict[str, Any]:
             meta["base_color"] = [round(float(c[0]), 4), round(float(c[1]), 4), round(float(c[2]), 4), round(float(c[3]), 4)]
             if base_sock.is_linked:
                 meta["has_procedural_nodes"] = True
+                meta["procedural_slots"].append("albedo")
 
     met_sock = _get_input_socket(bsdf, "Metallic")
     if met_sock is not None:
@@ -225,6 +270,7 @@ def extract_material_metadata(mat) -> Dict[str, Any]:
             meta["textures"]["metallic"] = img.name
         elif met_sock.is_linked:
             meta["has_procedural_nodes"] = True
+            meta["procedural_slots"].append("metallic")
 
     rough_sock = _get_input_socket(bsdf, "Roughness")
     if rough_sock is not None:
@@ -236,6 +282,7 @@ def extract_material_metadata(mat) -> Dict[str, Any]:
             meta["textures"]["roughness"] = img.name
         elif rough_sock.is_linked:
             meta["has_procedural_nodes"] = True
+            meta["procedural_slots"].append("roughness")
 
     norm_sock = _get_input_socket(bsdf, "Normal")
     if norm_sock is not None:
@@ -244,6 +291,7 @@ def extract_material_metadata(mat) -> Dict[str, Any]:
             meta["textures"]["normal"] = img.name
         elif norm_sock.is_linked:
             meta["has_procedural_nodes"] = True
+            meta["procedural_slots"].append("normal")
 
     em_color_sock = _get_input_socket(bsdf, "Emission Color", "Emission")
     em_str_sock = _get_input_socket(bsdf, "Emission Strength")
@@ -253,6 +301,9 @@ def extract_material_metadata(mat) -> Dict[str, Any]:
         img = _trace_linked_image_node(em_color_sock)
         if img:
             meta["textures"]["emission"] = img.name
+        elif em_color_sock.is_linked:
+            meta["has_procedural_nodes"] = True
+            meta["procedural_slots"].append("emission")
     if em_str_sock is not None:
         meta["emission_strength"] = round(float(em_str_sock.default_value), 4)
 
@@ -308,6 +359,7 @@ def create_primitive(
 ) -> Dict[str, Any]:
     """Create a mesh primitive with optional transforms, modifiers, shading, and UV unwrap."""
     bpy = _require_bpy()
+    ensure_object_mode()
 
     loc = tuple(location or [0.0, 0.0, 0.0])
     rot = tuple(math.radians(a) for a in (rotation_deg or [0.0, 0.0, 0.0]))
@@ -387,13 +439,17 @@ def ensure_uv_map(obj, angle_limit_deg: float = 66.0, island_margin: float = 0.0
     if len(obj.data.uv_layers) > 0:
         return True
 
+    ensure_object_mode()
+    _ensure_selectable(obj)
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
-    bpy.ops.object.mode_set(mode="EDIT")
-    bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.uv.smart_project(angle_limit=math.radians(angle_limit_deg), island_margin=island_margin)
-    bpy.ops.object.mode_set(mode="OBJECT")
+    try:
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.smart_project(angle_limit=math.radians(angle_limit_deg), island_margin=island_margin)
+    finally:
+        ensure_object_mode()
     return True
 
 
@@ -522,14 +578,19 @@ def bake_pbr_textures(
     margin: int = 8,
 ) -> Dict[str, str]:
     """
-    Bake procedural or node-based PBR maps (albedo, roughness, normal, emission, ao)
+    Bake procedural or node-based PBR maps (albedo, metallic, roughness, normal, emission, ao)
     to PNG files using Cycles CPU in headless mode.
+
+    Note: While baking albedo (DIFFUSE color pass), Principled BSDF Metallic is temporarily
+    zeroed out so metallic shaders bake their true Base Color instead of pure black.
     """
     bpy = _require_bpy()
+    ensure_object_mode()
     obj = bpy.data.objects.get(object_name)
     if obj is None or obj.type != "MESH":
         raise ValueError(f"Mesh object not found: {object_name}")
 
+    _ensure_selectable(obj)
     ensure_uv_map(obj)
     os.makedirs(output_dir, exist_ok=True)
     maps = maps or ["albedo", "roughness", "normal"]
@@ -560,46 +621,88 @@ def bake_pbr_textures(
 
             # Add an active bake target image node to every material on the object
             temp_nodes = []
+            saved_metallic = []
+            saved_surface_links = []
             for mat in obj.data.materials:
                 if not mat or not mat.use_nodes:
                     continue
                 nodes = mat.node_tree.nodes
+                links = mat.node_tree.links
                 bake_node = nodes.new("ShaderNodeTexImage")
                 bake_node.image = img
                 nodes.active = bake_node
                 temp_nodes.append((nodes, bake_node))
 
+                bsdf = _find_principled_bsdf(mat)
+                if mt == "albedo" and bsdf is not None:
+                    met_sock = _get_input_socket(bsdf, "Metallic")
+                    if met_sock is not None:
+                        old_links = [(l.from_socket, l.to_socket) for l in list(met_sock.links)]
+                        saved_metallic.append((links, met_sock, float(met_sock.default_value), old_links))
+                        for l in list(met_sock.links):
+                            links.remove(l)
+                        met_sock.default_value = 0.0
+                elif mt == "metallic" and bsdf is not None:
+                    met_sock = _get_input_socket(bsdf, "Metallic")
+                    out_node = next((n for n in nodes if n.type == "OUTPUT_MATERIAL"), None)
+                    if met_sock is not None and out_node is not None:
+                        surf_sock = out_node.inputs.get("Surface")
+                        old_surf = [(l.from_socket, l.to_socket) for l in list(surf_sock.links)] if surf_sock else []
+                        em_node = nodes.new("ShaderNodeEmission")
+                        if met_sock.is_linked:
+                            links.new(met_sock.links[0].from_socket, em_node.inputs["Color"])
+                        else:
+                            v = float(met_sock.default_value)
+                            em_node.inputs["Color"].default_value = (v, v, v, 1.0)
+                        if surf_sock:
+                            for l in list(surf_sock.links):
+                                links.remove(l)
+                            links.new(em_node.outputs["Emission"], surf_sock)
+                        saved_surface_links.append((nodes, links, em_node, surf_sock, old_surf))
+
             if not temp_nodes:
                 bpy.data.images.remove(img)
                 continue
 
-            if mt == "albedo":
-                scene.render.bake.use_pass_direct = False
-                scene.render.bake.use_pass_indirect = False
-                scene.render.bake.use_pass_color = True
-                bpy.ops.object.bake(type="DIFFUSE")
-            elif mt == "roughness":
-                bpy.ops.object.bake(type="ROUGHNESS")
-            elif mt == "normal":
-                bpy.ops.object.bake(type="NORMAL")
-            elif mt == "emission":
-                bpy.ops.object.bake(type="EMIT")
-            elif mt == "ao":
-                bpy.ops.object.bake(type="AO")
-            else:
-                for nodes, bn in temp_nodes:
-                    nodes.remove(bn)
-                bpy.data.images.remove(img)
-                continue
+            try:
+                if mt == "albedo":
+                    scene.render.bake.use_pass_direct = False
+                    scene.render.bake.use_pass_indirect = False
+                    scene.render.bake.use_pass_color = True
+                    bpy.ops.object.bake(type="DIFFUSE")
+                elif mt == "metallic":
+                    bpy.ops.object.bake(type="EMIT")
+                elif mt == "roughness":
+                    bpy.ops.object.bake(type="ROUGHNESS")
+                elif mt == "normal":
+                    bpy.ops.object.bake(type="NORMAL")
+                elif mt == "emission":
+                    bpy.ops.object.bake(type="EMIT")
+                elif mt == "ao":
+                    bpy.ops.object.bake(type="AO")
+                else:
+                    bpy.data.images.remove(img)
+                    continue
 
-            out_path = os.path.join(output_dir, f"{safe_name}_{mt}.png")
-            img.filepath_raw = out_path
-            img.file_format = "PNG"
-            img.save()
-            baked_files[mt] = out_path
-
-            for nodes, bn in temp_nodes:
-                nodes.remove(bn)
+                out_path = os.path.join(output_dir, f"{safe_name}_{mt}.png")
+                img.filepath_raw = out_path
+                img.file_format = "PNG"
+                img.save()
+                baked_files[mt] = out_path
+            finally:
+                for links_ref, msock, old_val, old_links in saved_metallic:
+                    msock.default_value = old_val
+                    for f_sock, t_sock in old_links:
+                        links_ref.new(f_sock, t_sock)
+                for nodes_ref, links_ref, em_node, surf_sock, old_surf in saved_surface_links:
+                    if surf_sock:
+                        for l in list(surf_sock.links):
+                            links_ref.remove(l)
+                        for f_sock, t_sock in old_surf:
+                            links_ref.new(f_sock, t_sock)
+                    nodes_ref.remove(em_node)
+                for nodes_ref, bn in temp_nodes:
+                    nodes_ref.remove(bn)
     finally:
         scene.render.engine = prev_engine
         if hasattr(scene, "cycles"):
@@ -637,6 +740,16 @@ def create_animation_action(
     action = bpy.data.actions.get(action_name) or bpy.data.actions.new(name=action_name)
     action.use_fake_user = True
     obj.animation_data.action = action
+    # Blender 4.4+ Slotted Actions compatibility: bind an OBJECT slot if available
+    if hasattr(action, "slots") and hasattr(obj.animation_data, "action_slot"):
+        try:
+            if len(action.slots) == 0:
+                slot = action.slots.new(id_type="OBJECT", name=obj.name)
+            else:
+                slot = action.slots[0]
+            obj.animation_data.action_slot = slot
+        except Exception:
+            pass
 
     # Ensure NLA strip doesn't interfere while keying
     for kf in keyframes:
@@ -686,6 +799,7 @@ def render_preview(
     bpy = _require_bpy()
     from mathutils import Vector  # type: ignore
 
+    ensure_object_mode()
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     scene = bpy.context.scene
 
@@ -838,6 +952,7 @@ def export_for_unity(
     clean external textures and rich PBR/Animation metadata for Unity's Auto-Assembly Pipeline.
     """
     bpy = _require_bpy()
+    ensure_object_mode()
 
     os.makedirs(os.path.dirname(os.path.abspath(fbx_path)), exist_ok=True)
     os.makedirs(textures_dir, exist_ok=True)
@@ -856,18 +971,31 @@ def export_for_unity(
     if not targets:
         raise ValueError("No exportable objects (MESH, ARMATURE, EMPTY) found in the Blender scene.")
 
+    for obj in targets:
+        _ensure_selectable(obj)
+
     has_armature = any(o.type == "ARMATURE" for o in targets)
     mesh_targets = [o for o in targets if o.type == "MESH"]
 
-    # Ensure UV maps & optionally apply scale/rotation for static meshes
+    # Ensure UV maps, handle multi-user meshes, safely apply rotation/scale, and fix negative-scale normals
     for obj in mesh_targets:
         if auto_uv_missing:
             ensure_uv_map(obj)
         if apply_transforms and not has_armature:
-            bpy.ops.object.select_all(action="DESELECT")
-            obj.select_set(True)
-            bpy.context.view_layer.objects.active = obj
-            bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+            sx, sy, sz = float(obj.scale[0]), float(obj.scale[1]), float(obj.scale[2])
+            has_negative_scale = (sx * sy * sz) < 0.0
+            try:
+                if obj.data is not None and obj.data.users > 1:
+                    obj.data = obj.data.copy()
+                bpy.ops.object.select_all(action="DESELECT")
+                obj.select_set(True)
+                bpy.context.view_layer.objects.active = obj
+                bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
+                if has_negative_scale:
+                    recalculate_outward_normals(obj)
+            except Exception:
+                # If a parented/instanced mesh refuses transform_apply, fall back safely to FBX bake_space_transform
+                pass
 
     # Collect materials used by target meshes
     used_materials = []
@@ -891,17 +1019,20 @@ def export_for_unity(
                 if fname:
                     exported_textures[slot] = fname
 
-        # Bake procedural shader nodes if requested and no image textures exist
-        if bake_procedural_materials and meta.get("has_procedural_nodes") and not exported_textures:
+        # Bake any procedural shader channels that don't yet have an exported image texture
+        missing_proc_slots = [s for s in meta.get("procedural_slots", []) if s not in exported_textures]
+        if bake_procedural_materials and missing_proc_slots:
             try:
                 baked = bake_pbr_textures(
                     object_name=owner_obj.name,
                     output_dir=textures_dir,
                     resolution=bake_resolution,
-                    maps=["albedo", "roughness", "normal"],
+                    maps=missing_proc_slots,
                 )
                 for slot, full_path in baked.items():
                     exported_textures[slot] = os.path.basename(full_path)
+                if "albedo" in baked:
+                    meta["base_color"] = [1.0, 1.0, 1.0, meta.get("alpha", 1.0)]
             except Exception as exc:
                 meta["bake_warning"] = str(exc)
 
@@ -909,8 +1040,10 @@ def export_for_unity(
         materials_manifest.append(meta)
 
     # Select only target objects for FBX export
+    ensure_object_mode()
     bpy.ops.object.select_all(action="DESELECT")
     for obj in targets:
+        _ensure_selectable(obj)
         obj.select_set(True)
     bpy.context.view_layer.objects.active = targets[0]
 
@@ -930,7 +1063,7 @@ def export_for_unity(
                 "loop": is_loop,
             })
 
-    # Unity-calibrated FBX export settings
+    # Unity-calibrated FBX export settings (path_mode='AUTO' avoids duplicate .fbm folders)
     fbx_kwargs: Dict[str, Any] = dict(
         filepath=fbx_path,
         use_selection=True,
@@ -954,7 +1087,7 @@ def export_for_unity(
         bake_anim_force_startend_keying=True,
         axis_forward="-Z",
         axis_up="Y",
-        path_mode="COPY",
+        path_mode="AUTO",
         embed_textures=False,
     )
 

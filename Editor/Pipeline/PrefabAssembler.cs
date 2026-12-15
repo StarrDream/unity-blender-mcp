@@ -47,7 +47,7 @@ namespace UnityBlenderMcp.Editor.Pipeline
                                 shared[i] = mapped;
                                 changed = true;
                             }
-                            else if (shared[i] == null && materialMap.Count == 1)
+                            else if ((shared[i] == null || IsUnityFallbackMaterial(slotName)) && materialMap.Count > 0)
                             {
                                 foreach (var kv in materialMap)
                                 {
@@ -90,14 +90,38 @@ namespace UnityBlenderMcp.Editor.Pipeline
             Vector3 scale,
             string instanceName = null,
             string parentPath = null,
-            bool selectAndFrame = true)
+            bool selectAndFrame = true,
+            bool reuseExisting = false,
+            bool applyTransformOnReuse = false)
         {
             if (prefabOrModel == null)
                 throw new ArgumentNullException(nameof(prefabOrModel));
 
+            string targetName = !string.IsNullOrWhiteSpace(instanceName) ? instanceName : prefabOrModel.name;
+
+            if (reuseExisting)
+            {
+                var existing = FindExistingSceneInstance(targetName, prefabOrModel, parentPath);
+                if (existing != null)
+                {
+                    if (applyTransformOnReuse)
+                    {
+                        existing.transform.localPosition = position;
+                        existing.transform.localEulerAngles = rotationEuler;
+                        existing.transform.localScale = scale;
+                    }
+                    if (selectAndFrame)
+                    {
+                        Selection.activeGameObject = existing;
+                        if (SceneView.lastActiveSceneView != null)
+                            SceneView.lastActiveSceneView.FrameSelected();
+                    }
+                    return existing;
+                }
+            }
+
             var go = (GameObject)PrefabUtility.InstantiatePrefab(prefabOrModel);
-            if (!string.IsNullOrWhiteSpace(instanceName))
-                go.name = instanceName;
+            go.name = targetName;
 
             if (!string.IsNullOrWhiteSpace(parentPath))
             {
@@ -120,6 +144,35 @@ namespace UnityBlenderMcp.Editor.Pipeline
             }
 
             return go;
+        }
+
+        private static GameObject FindExistingSceneInstance(string name, GameObject prefabAsset, string parentPath)
+        {
+            GameObject candidate = null;
+            if (!string.IsNullOrWhiteSpace(parentPath))
+            {
+                var parent = GameObject.Find(parentPath);
+                if (parent != null)
+                {
+                    var child = parent.transform.Find(name);
+                    if (child != null) candidate = child.gameObject;
+                }
+            }
+            if (candidate == null)
+                candidate = GameObject.Find(name);
+
+            if (candidate == null) return null;
+            var src = PrefabUtility.GetCorrespondingObjectFromSource(candidate);
+            return src == prefabAsset ? candidate : null;
+        }
+
+        private static bool IsUnityFallbackMaterial(string matName)
+        {
+            if (string.IsNullOrEmpty(matName)) return true;
+            return string.Equals(matName, "Default-Material", StringComparison.OrdinalIgnoreCase)
+                   || string.Equals(matName, "Lit", StringComparison.OrdinalIgnoreCase)
+                   || string.Equals(matName, "Standard", StringComparison.OrdinalIgnoreCase)
+                   || string.Equals(matName, "No Name", StringComparison.OrdinalIgnoreCase);
         }
 
         private static void AddColliderIfRequested(GameObject root, string colliderType)

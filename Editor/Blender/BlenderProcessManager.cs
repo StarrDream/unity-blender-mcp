@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using UnityBlenderMcp.Editor.Config;
@@ -47,11 +48,57 @@ namespace UnityBlenderMcp.Editor.Blender
             errorMessage = null;
             if (PingDaemon(1000, out var pingInfo))
             {
-                UpdateStatusFromPing(pingInfo);
-                return true;
+                if (IsDaemonScriptUpToDate(pingInfo))
+                {
+                    UpdateStatusFromPing(pingInfo);
+                    return true;
+                }
+                // Plugin Python scripts were updated on disk (e.g. after UPM upgrade) — auto-restart daemon cleanly!
+                McpHttpServer.AddLog("Detected updated Blender daemon scripts; restarting headless Blender...", "INFO");
+                return RestartDaemon(out errorMessage);
             }
 
             return StartDaemon(out errorMessage);
+        }
+
+        private static bool IsDaemonScriptUpToDate(Dictionary<string, object> pingInfo)
+        {
+            string expected = ComputeExpectedScriptsHash();
+            if (string.IsNullOrEmpty(expected))
+                return true;
+            string actual = MiniJson.GetString(pingInfo, "script_hash", "");
+            return string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string ComputeExpectedScriptsHash()
+        {
+            try
+            {
+                string pythonDir = UnityBlenderMcpSettings.GetPythonScriptsDir();
+                using (var sha = SHA256.Create())
+                {
+                    var buffer = new MemoryStream();
+                    foreach (string fname in new[] { "blender_daemon.py", "blender_helpers.py" })
+                    {
+                        string fpath = Path.Combine(pythonDir, fname);
+                        if (File.Exists(fpath))
+                        {
+                            byte[] bytes = File.ReadAllBytes(fpath);
+                            buffer.Write(bytes, 0, bytes.Length);
+                        }
+                    }
+                    if (buffer.Length == 0) return "";
+                    byte[] hash = sha.ComputeHash(buffer.ToArray());
+                    var sb = new StringBuilder(16);
+                    for (int i = 0; i < 8; i++)
+                        sb.Append(hash[i].ToString("x2"));
+                    return sb.ToString();
+                }
+            }
+            catch
+            {
+                return "";
+            }
         }
 
         public static bool StartDaemon(out string errorMessage)
