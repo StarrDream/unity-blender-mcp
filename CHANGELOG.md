@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.1.3] - 2026-12-15
+
+### Fixed & Improved
+- **Headless Preview Rendering (`render_preview`)**: Automatically recovers `active_session.blend` if the live Blender scene is empty after a restart; returns a clean `EMPTY_SCENE` diagnostic instead of raw tracebacks when truly empty; runs Cycles CPU rendering asynchronously off Unity's UI thread (zero Editor freezes); renders the preview PNG inline inside a Workspace Preview Card with a Reveal button; fixes camera clip range and world node-tree null guards.
+- **Zero Editor UI Stutter**: Moved the periodic headless Blender `/health` ping completely off Unity's main UI thread onto a single-flight background worker, and made Warm Up / Restart / Stop / Reset Scene async.
+- **Editor UI Polish & Bug Fixes**:
+  - Added cross-version search placeholders for **MCP Tools** (now displaying all 18 tools including `[stdio]` multi-project routing tools) and **Activity Logs**.
+  - Fixed Config Preview Copy toast showing HTTP message when copying Stdio config.
+  - Added `AddRequest` tracking to UPM self-update (`UpdateChecker`) + toast feedback on manual update checks and completion/failure.
+  - Added multi-line wrapping + dismiss `×` button on Toast notifications, narrow-window topbar clipping protection, `DropdownField` stacked label USS rule, `defaultOutputFolder` path normalization, drawer auto-sync on open, and a **Reset Defaults** button.
+
 ## [1.1.2] - 2026-12-15
 
 ### Fixed & Hardened

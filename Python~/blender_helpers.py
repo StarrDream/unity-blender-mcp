@@ -803,10 +803,13 @@ def render_preview(
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     scene = bpy.context.scene
 
-    # Compute scene bounds
-    meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    # Compute scene bounds from visible renderable meshes with geometry
+    meshes = [
+        o for o in bpy.data.objects
+        if o.type == "MESH" and not o.hide_render and o.data is not None and len(o.data.vertices) > 0
+    ]
     if not meshes:
-        raise ValueError("No mesh objects in scene to render.")
+        raise ValueError("EMPTY_SCENE: No mesh objects in Blender scene to render. Ask AI to create a model first.")
 
     min_v = Vector((float("inf"), float("inf"), float("inf")))
     max_v = Vector((float("-inf"), float("-inf"), float("-inf")))
@@ -821,7 +824,7 @@ def render_preview(
             max_v.z = max(max_v.z, wc.z)
 
     center = (min_v + max_v) * 0.5
-    radius = max(0.5, (max_v - min_v).length * 0.5)
+    radius = max(0.25, (max_v - min_v).length * 0.5)
     dist = radius * camera_distance_factor
 
     el = math.radians(elevation_deg)
@@ -836,6 +839,8 @@ def render_preview(
     temp_objs = []
     cam_data = bpy.data.cameras.new("_UBM_PreviewCam")
     cam_data.lens = 50
+    cam_data.clip_start = max(0.005, dist * 0.01)
+    cam_data.clip_end = max(1000.0, dist * 20.0)
     cam_obj = bpy.data.objects.new("_UBM_PreviewCam", cam_data)
     scene.collection.objects.link(cam_obj)
     cam_obj.location = cam_pos
@@ -876,12 +881,13 @@ def render_preview(
         if scene.world is None:
             scene.world = bpy.data.worlds.new("_UBM_World")
         scene.world.use_nodes = True
-        bg = scene.world.node_tree.nodes.get("Background")
-        if bg:
-            bg.inputs[0].default_value = (0.14, 0.16, 0.20, 1.0)
-            bg.inputs[1].default_value = 0.7
+        if scene.world.node_tree is not None:
+            bg = scene.world.node_tree.nodes.get("Background")
+            if bg is not None and len(bg.inputs) >= 2:
+                bg.inputs[0].default_value = (0.14, 0.16, 0.20, 1.0)
+                bg.inputs[1].default_value = 0.7
 
-        scene.render.filepath = output_path
+        scene.render.filepath = os.path.abspath(output_path)
         bpy.ops.render.render(write_still=True)
     finally:
         scene.camera = prev_cam
@@ -898,7 +904,7 @@ def render_preview(
                 bpy.data.lights.remove(data)
 
     return {
-        "preview_path": output_path,
+        "preview_path": os.path.abspath(output_path),
         "width": width,
         "height": height,
         "samples": samples,

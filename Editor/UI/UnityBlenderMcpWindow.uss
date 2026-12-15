@@ -131,7 +131,8 @@
     flex-direction: row;
     align-items: center;
     flex-grow: 1;
-    min-width: 140px;
+    flex-shrink: 1;
+    min-width: 90px;
     max-width: 340px;
     height: 26px;
     padding-left: 8px;
@@ -145,6 +146,8 @@
 
 .url-pill__label {
     flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
     font-size: 11px;
     color: var(--ubm-text);
     -unity-text-align: middle-left;
@@ -309,8 +312,10 @@
 
 .toast-bar__text {
     flex-grow: 1;
+    flex-shrink: 1;
     font-size: 11px;
     color: var(--ubm-text-bright);
+    white-space: normal;
 }
 
 /* ---------- 3. Tab Bar ---------- */
@@ -450,6 +455,8 @@
     height: 27px;
     padding-left: 12px;
     padding-right: 12px;
+    margin-left: 0;
+    margin-top: 0;
     margin-right: 6px;
     margin-bottom: 6px;
     border-radius: 6px;
@@ -546,9 +553,32 @@
     margin-bottom: 10px;
 }
 
-.search-input {
+.search-wrap {
     flex-grow: 1;
     margin-right: 8px;
+    position: relative;
+}
+
+.search-input {
+    flex-grow: 1;
+    margin: 0;
+}
+
+.search-placeholder {
+    position: absolute;
+    left: 8px;
+    top: 3px;
+    font-size: 11px;
+    color: var(--ubm-text-muted);
+}
+
+.preview-image {
+    height: 220px;
+    background-color: var(--ubm-code-bg);
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: var(--ubm-card-border);
+    margin-top: 6px;
 }
 
 .tool-card {
@@ -764,14 +794,16 @@
 
 .drawer .unity-text-field,
 .drawer .unity-integer-field,
-.drawer .unity-popup-field {
+.drawer .unity-popup-field,
+.drawer .unity-base-popup-field {
     flex-direction: column;
     margin-bottom: 6px;
 }
 
 .drawer .unity-text-field > .unity-base-field__label,
 .drawer .unity-integer-field > .unity-base-field__label,
-.drawer .unity-popup-field > .unity-base-field__label {
+.drawer .unity-popup-field > .unity-base-field__label,
+.drawer .unity-base-popup-field > .unity-base-field__label {
     min-width: 0;
     margin-bottom: 3px;
     font-size: 11px;

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using UnityBlenderMcp.Editor.Blender;
 using UnityBlenderMcp.Editor.Config;
 using UnityBlenderMcp.Editor.Pipeline;
@@ -32,10 +33,15 @@ namespace UnityBlenderMcp.Editor.UI
         private VisualElement _root;
         private IVisualElementScheduledItem _pollItem;
         private IVisualElementScheduledItem _toastHideItem;
-        private bool _blenderRunningCached;
+        private volatile bool _blenderRunningCached;
+        private int _pingInFlight;
+        private bool _isRenderingPreview;
+        private bool _isStartingBlender;
         private int _lastLogCount = -1;
         private bool _updateBannerDismissed;
         private bool _drawerOpen;
+        private Texture2D _previewTexture;
+        private string _lastPreviewFilePath = "";
 
         // Topbar elements
         private VisualElement _statusDot;
@@ -73,6 +79,10 @@ namespace UnityBlenderMcp.Editor.UI
         private Button _warmupBlenderBtn, _stopBlenderBtn, _openGuiBtn;
         private Label _cardQuickTitle, _cardQuickSub;
         private Button _resetSceneBtn, _renderPreviewBtn, _openOutputBtn, _refreshAssetsBtn;
+        private VisualElement _previewCard;
+        private Label _cardPreviewTitle;
+        private Image _previewImage;
+        private Button _revealPreviewBtn;
 
         // AI Config tab
         private Label _aiHttpTitle, _aiHttpBadge, _aiHttpDesc;
@@ -87,11 +97,13 @@ namespace UnityBlenderMcp.Editor.UI
 
         // Tools tab
         private TextField _toolsSearchField;
+        private Label _toolsSearchPlaceholder;
         private Label _toolsCountLabel;
         private ScrollView _toolsListScroll;
 
         // Logs tab
         private TextField _logsSearchField;
+        private Label _logsSearchPlaceholder;
         private Button _logsCopyBtn, _logsClearBtn;
         private ScrollView _logsListScroll;
         private Label _logsEmptyLabel;
@@ -110,7 +122,7 @@ namespace UnityBlenderMcp.Editor.UI
         private Toggle _togAutoStartMcp, _togAutoStartBlender, _togBakeProc, _togAutoAnim, _togAutoPrefab, _togAutoSpawn, _togVerbose, _togAutoCheckUpdate;
         private IntegerField _fieldMcpPort, _fieldBlenderPort;
         private TextField _fieldBlenderExe, _fieldOutputFolder;
-        private Button _btnBrowseBlender, _btnApplyPorts, _btnDrawerCheckUpdate;
+        private Button _btnBrowseBlender, _btnApplyPorts, _btnDrawerCheckUpdate, _btnResetDefaults;
         private DropdownField _popupBakeRes;
         private Label _drawerUpdateStatusLabel;
 
@@ -118,7 +130,7 @@ namespace UnityBlenderMcp.Editor.UI
         public static void OpenWindow()
         {
             var win = GetWindow<UnityBlenderMcpWindow>(Localization.T("window_title"));
-            win.minSize = new Vector2(540f, 520f);
+            win.minSize = new Vector2(420f, 460f);
             win.Show();
         }
 
@@ -126,11 +138,12 @@ namespace UnityBlenderMcp.Editor.UI
         {
             Localization.LanguageChanged += OnLanguageChanged;
             UpdateChecker.StateChanged += OnUpdateStateChanged;
+            UpdateChecker.UpmUpdateFinished += OnUpmUpdateFinished;
 
             if (UnityBlenderMcpSettings.Instance.autoCheckUpdatesOnStartup &&
                 UpdateChecker.Status == UpdateCheckStatus.Idle)
             {
-                UpdateChecker.CheckForUpdatesAsync();
+                UpdateChecker.CheckForUpdatesAsync(manual: false);
             }
         }
 
@@ -138,10 +151,16 @@ namespace UnityBlenderMcp.Editor.UI
         {
             Localization.LanguageChanged -= OnLanguageChanged;
             UpdateChecker.StateChanged -= OnUpdateStateChanged;
+            UpdateChecker.UpmUpdateFinished -= OnUpmUpdateFinished;
             _pollItem?.Pause();
             _pollItem = null;
             _toastHideItem?.Pause();
             _toastHideItem = null;
+            if (_previewTexture != null)
+            {
+                DestroyImmediate(_previewTexture);
+                _previewTexture = null;
+            }
         }
 
         public void CreateGUI()
@@ -165,9 +184,14 @@ namespace UnityBlenderMcp.Editor.UI
             SwitchTab(_activeTab);
             ApplyLocalization();
             RefreshLiveState(forceLogRebuild: true);
+            TriggerAsyncBlenderPing();
             OnUpdateStateChanged();
 
-            _pollItem = rootVisualElement.schedule.Execute(() => RefreshLiveState(false)).Every(1200);
+            _pollItem = rootVisualElement.schedule.Execute(() =>
+            {
+                TriggerAsyncBlenderPing();
+                RefreshLiveState(false);
+            }).Every(1500);
         }
 
         private void LoadStylesheet()
@@ -282,6 +306,9 @@ namespace UnityBlenderMcp.Editor.UI
             _toastLabel = new Label();
             _toastLabel.AddToClassList("toast-bar__text");
             _toastBar.Add(_toastLabel);
+            var toastCloseBtn = new Button(() => _toastBar.AddToClassList("is-hidden")) { text = "×" };
+            toastCloseBtn.AddToClassList("icon-btn");
+            _toastBar.Add(toastCloseBtn);
             parent.Add(_toastBar);
         }
 
@@ -393,13 +420,28 @@ namespace UnityBlenderMcp.Editor.UI
 
             _warmupBlenderBtn = new Button(() =>
             {
-                bool ok = _blenderRunningCached
-                    ? BlenderProcessManager.RestartDaemon(out string err)
-                    : BlenderProcessManager.StartDaemon(out err);
-                RefreshLiveState(true);
-                ShowToast(ok
-                    ? $"Blender {BlenderProcessManager.LastBlenderVersion} Ready"
-                    : err, isError: !ok);
+                if (_isStartingBlender) return;
+                _isStartingBlender = true;
+                bool wasRunning = _blenderRunningCached;
+                _warmupBlenderBtn.SetEnabled(false);
+                _warmupBlenderBtn.text = Localization.T("msg_starting");
+
+                ThreadPool.QueueUserWorkItem(state =>
+                {
+                    bool ok = wasRunning
+                        ? BlenderProcessManager.RestartDaemon(out string err)
+                        : BlenderProcessManager.StartDaemon(out err);
+                    _blenderRunningCached = ok || BlenderProcessManager.PingDaemon(400, out _);
+                    MainThreadDispatcher.Enqueue(() =>
+                    {
+                        _isStartingBlender = false;
+                        _warmupBlenderBtn?.SetEnabled(true);
+                        RefreshLiveState(true);
+                        ShowToast(ok
+                            ? $"Blender {BlenderProcessManager.LastBlenderVersion} Ready"
+                            : SummarizeError(err), isError: !ok);
+                    });
+                });
             });
             _warmupBlenderBtn.AddToClassList("btn");
             _warmupBlenderBtn.AddToClassList("btn--primary");
@@ -407,9 +449,16 @@ namespace UnityBlenderMcp.Editor.UI
 
             _stopBlenderBtn = new Button(() =>
             {
-                BlenderProcessManager.StopDaemon();
-                RefreshLiveState(true);
-                ShowToast(Localization.T("btn_stop_blender"));
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    BlenderProcessManager.StopDaemon();
+                    _blenderRunningCached = false;
+                    MainThreadDispatcher.Enqueue(() =>
+                    {
+                        RefreshLiveState(true);
+                        ShowToast(Localization.T("btn_stop_blender"));
+                    });
+                });
             });
             _stopBlenderBtn.AddToClassList("btn");
             _stopBlenderBtn.AddToClassList("btn--danger");
@@ -444,38 +493,91 @@ namespace UnityBlenderMcp.Editor.UI
 
             _resetSceneBtn = new Button(() =>
             {
-                try
+                _resetSceneBtn.SetEnabled(false);
+                ThreadPool.QueueUserWorkItem(_ =>
                 {
-                    BlenderProcessManager.CallRpc("reset_scene");
-                    ShowToast(Localization.T("msg_scene_reset"));
-                }
-                catch (Exception ex) { ShowToast(ex.Message, isError: true); }
+                    string errMsg = null;
+                    try { BlenderProcessManager.CallRpc("reset_scene"); }
+                    catch (Exception ex) { errMsg = ex.Message; }
+                    MainThreadDispatcher.Enqueue(() =>
+                    {
+                        _resetSceneBtn?.SetEnabled(true);
+                        if (errMsg == null) ShowToast(Localization.T("msg_scene_reset"));
+                        else ShowToast(SummarizeError(errMsg), isError: true);
+                    });
+                });
             });
             _resetSceneBtn.AddToClassList("btn");
             qBtns.Add(_resetSceneBtn);
 
             _renderPreviewBtn = new Button(() =>
             {
-                try
+                if (_isRenderingPreview) return;
+                _isRenderingPreview = true;
+                _renderPreviewBtn.SetEnabled(false);
+                _renderPreviewBtn.text = Localization.T("msg_rendering");
+
+                string outPath = Path.Combine(
+                    UnityBlenderMcpSettings.GetBlenderWorkspaceDir(),
+                    "Previews",
+                    $"preview_{DateTime.Now:yyyyMMdd_HHmmss}.png");
+
+                ThreadPool.QueueUserWorkItem(_ =>
                 {
-                    string outPath = Path.Combine(
-                        UnityBlenderMcpSettings.GetBlenderWorkspaceDir(),
-                        "Previews",
-                        $"preview_{DateTime.Now:yyyyMMdd_HHmmss}.png");
-                    var res = BlenderProcessManager.CallRpc("render_preview", new Dictionary<string, object> { ["output_path"] = outPath });
-                    string saved = MiniJson.GetString(res, "preview_path", outPath);
-                    ShowToast(Localization.Tf("msg_preview_rendered", saved));
-                    if (File.Exists(saved))
-                        EditorUtility.RevealInFinder(saved);
-                }
-                catch (Exception ex) { ShowToast(ex.Message, isError: true); }
+                    string savedPath = null;
+                    string errMsg = null;
+                    try
+                    {
+                        var res = BlenderProcessManager.CallRpc(
+                            "render_preview",
+                            new Dictionary<string, object> { ["output_path"] = outPath },
+                            timeoutMs: 180000);
+                        savedPath = MiniJson.GetString(res, "preview_path", outPath);
+                    }
+                    catch (Exception ex)
+                    {
+                        errMsg = ex.Message;
+                    }
+
+                    MainThreadDispatcher.Enqueue(() =>
+                    {
+                        _isRenderingPreview = false;
+                        if (_renderPreviewBtn != null)
+                        {
+                            _renderPreviewBtn.SetEnabled(true);
+                            _renderPreviewBtn.text = Localization.T("btn_render_preview");
+                        }
+
+                        if (errMsg != null)
+                        {
+                            string friendly = errMsg.IndexOf("EMPTY_SCENE", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                              errMsg.IndexOf("No mesh objects", StringComparison.OrdinalIgnoreCase) >= 0
+                                ? Localization.T("msg_preview_empty")
+                                : SummarizeError(errMsg);
+                            ShowToast(friendly, isError: true);
+                            return;
+                        }
+
+                        if (!string.IsNullOrEmpty(savedPath) && File.Exists(savedPath))
+                        {
+                            DisplayPreviewImage(savedPath);
+                            ShowToast(Localization.Tf("msg_preview_rendered", Path.GetFileName(savedPath)));
+                        }
+                    });
+                });
             });
             _renderPreviewBtn.AddToClassList("btn");
             qBtns.Add(_renderPreviewBtn);
 
             _openOutputBtn = new Button(() =>
             {
-                string folder = UnityBlenderMcpSettings.Instance.defaultOutputFolder;
+                var s = UnityBlenderMcpSettings.Instance;
+                string folder = UnityBlenderMcpSettings.NormalizeOutputFolder(s.defaultOutputFolder);
+                if (!string.Equals(folder, s.defaultOutputFolder, StringComparison.Ordinal))
+                {
+                    s.defaultOutputFolder = folder;
+                    s.Save();
+                }
                 MaterialPipelineBuilder.EnsureAssetFolderExists(folder);
                 var obj = AssetDatabase.LoadAssetAtPath<UnityEngine.Object>(folder);
                 if (obj != null) EditorGUIUtility.PingObject(obj);
@@ -494,6 +596,32 @@ namespace UnityBlenderMcp.Editor.UI
 
             quickCard.Add(qBtns);
             scroll.Add(quickCard);
+
+            // Card 4: Inline Headless Preview Card (hidden until a preview is rendered)
+            _previewCard = new VisualElement();
+            _previewCard.AddToClassList("card");
+            _previewCard.AddToClassList("is-hidden");
+
+            var pvHead = new VisualElement();
+            pvHead.AddToClassList("card__header");
+            _cardPreviewTitle = new Label();
+            _cardPreviewTitle.AddToClassList("card__title");
+            pvHead.Add(_cardPreviewTitle);
+
+            _revealPreviewBtn = new Button(() =>
+            {
+                if (!string.IsNullOrEmpty(_lastPreviewFilePath) && File.Exists(_lastPreviewFilePath))
+                    EditorUtility.RevealInFinder(Path.GetFullPath(_lastPreviewFilePath));
+            });
+            _revealPreviewBtn.AddToClassList("btn");
+            _revealPreviewBtn.AddToClassList("btn--mini");
+            pvHead.Add(_revealPreviewBtn);
+            _previewCard.Add(pvHead);
+
+            _previewImage = new Image { scaleMode = ScaleMode.ScaleToFit };
+            _previewImage.AddToClassList("preview-image");
+            _previewCard.Add(_previewImage);
+            scroll.Add(_previewCard);
 
             return scroll;
         }
@@ -623,7 +751,7 @@ namespace UnityBlenderMcp.Editor.UI
             _previewCopyBtn = new Button(() =>
             {
                 EditorGUIUtility.systemCopyBuffer = _codePreviewField.value;
-                ShowToast(Localization.T("copied_http_cfg"));
+                ShowToast(Localization.T(_configPreviewMode == 0 ? "copied_http_cfg" : "copied_stdio_cfg"));
             });
             _previewCopyBtn.AddToClassList("btn");
             _previewCopyBtn.AddToClassList("btn--primary");
@@ -674,10 +802,21 @@ namespace UnityBlenderMcp.Editor.UI
             var searchRow = new VisualElement();
             searchRow.AddToClassList("search-bar");
 
+            var searchWrap = new VisualElement();
+            searchWrap.AddToClassList("search-wrap");
             _toolsSearchField = new TextField();
             _toolsSearchField.AddToClassList("search-input");
-            _toolsSearchField.RegisterValueChangedCallback(_ => RebuildToolsList());
-            searchRow.Add(_toolsSearchField);
+            _toolsSearchPlaceholder = new Label();
+            _toolsSearchPlaceholder.AddToClassList("search-placeholder");
+            _toolsSearchPlaceholder.pickingMode = PickingMode.Ignore;
+            _toolsSearchField.RegisterValueChangedCallback(e =>
+            {
+                _toolsSearchPlaceholder.EnableInClassList("is-hidden", !string.IsNullOrEmpty(e.newValue));
+                RebuildToolsList();
+            });
+            searchWrap.Add(_toolsSearchField);
+            searchWrap.Add(_toolsSearchPlaceholder);
+            searchRow.Add(searchWrap);
 
             _toolsCountLabel = new Label();
             _toolsCountLabel.AddToClassList("pill-badge");
@@ -700,10 +839,21 @@ namespace UnityBlenderMcp.Editor.UI
             var bar = new VisualElement();
             bar.AddToClassList("search-bar");
 
+            var searchWrap = new VisualElement();
+            searchWrap.AddToClassList("search-wrap");
             _logsSearchField = new TextField();
             _logsSearchField.AddToClassList("search-input");
-            _logsSearchField.RegisterValueChangedCallback(_ => RebuildLogsList(force: true));
-            bar.Add(_logsSearchField);
+            _logsSearchPlaceholder = new Label();
+            _logsSearchPlaceholder.AddToClassList("search-placeholder");
+            _logsSearchPlaceholder.pickingMode = PickingMode.Ignore;
+            _logsSearchField.RegisterValueChangedCallback(e =>
+            {
+                _logsSearchPlaceholder.EnableInClassList("is-hidden", !string.IsNullOrEmpty(e.newValue));
+                RebuildLogsList(force: true);
+            });
+            searchWrap.Add(_logsSearchField);
+            searchWrap.Add(_logsSearchPlaceholder);
+            bar.Add(searchWrap);
 
             _logsCopyBtn = new Button(() =>
             {
@@ -749,7 +899,7 @@ namespace UnityBlenderMcp.Editor.UI
             _versionTag.AddToClassList("version-tag");
             footer.Add(_versionTag);
 
-            _footerUpdateBtn = new Button(() => UpdateChecker.CheckForUpdatesAsync());
+            _footerUpdateBtn = new Button(() => UpdateChecker.CheckForUpdatesAsync(manual: true));
             _footerUpdateBtn.AddToClassList("btn");
             _footerUpdateBtn.AddToClassList("btn--mini");
             footer.Add(_footerUpdateBtn);
@@ -934,12 +1084,40 @@ namespace UnityBlenderMcp.Editor.UI
             _drawerUpdateStatusLabel.AddToClassList("card__sub");
             body.Add(_drawerUpdateStatusLabel);
 
-            _btnDrawerCheckUpdate = new Button(() => UpdateChecker.CheckForUpdatesAsync());
+            _btnDrawerCheckUpdate = new Button(() => UpdateChecker.CheckForUpdatesAsync(manual: true));
             _btnDrawerCheckUpdate.AddToClassList("btn");
             body.Add(_btnDrawerCheckUpdate);
 
+            _btnResetDefaults = new Button(() =>
+            {
+                settings.ResetDefaults();
+                SyncDrawerFromSettings();
+                ShowToast(Localization.T("msg_defaults_restored"));
+            });
+            _btnResetDefaults.AddToClassList("btn");
+            _btnResetDefaults.AddToClassList("btn--danger");
+            body.Add(_btnResetDefaults);
+
             _drawer.Add(body);
             parent.Add(_drawer);
+        }
+
+        private void SyncDrawerFromSettings()
+        {
+            var settings = UnityBlenderMcpSettings.Instance;
+            _togAutoStartMcp?.SetValueWithoutNotify(settings.autoStartMcpServer);
+            _fieldMcpPort?.SetValueWithoutNotify(settings.mcpPort);
+            _togAutoStartBlender?.SetValueWithoutNotify(settings.autoStartBlenderOnDemand);
+            _fieldBlenderPort?.SetValueWithoutNotify(settings.blenderDaemonPort);
+            _fieldBlenderExe?.SetValueWithoutNotify(settings.blenderExecutablePath ?? "");
+            _fieldOutputFolder?.SetValueWithoutNotify(UnityBlenderMcpSettings.NormalizeOutputFolder(settings.defaultOutputFolder));
+            _togBakeProc?.SetValueWithoutNotify(settings.autoBakeProceduralTextures);
+            _popupBakeRes?.SetValueWithoutNotify(settings.defaultBakeResolution.ToString());
+            _togAutoAnim?.SetValueWithoutNotify(settings.autoBuildAnimator);
+            _togAutoPrefab?.SetValueWithoutNotify(settings.autoCreatePrefab);
+            _togAutoSpawn?.SetValueWithoutNotify(settings.autoSpawnInScene);
+            _togVerbose?.SetValueWithoutNotify(settings.verboseLogging);
+            _togAutoCheckUpdate?.SetValueWithoutNotify(settings.autoCheckUpdatesOnStartup);
         }
 
         // =====================================================================
@@ -962,6 +1140,8 @@ namespace UnityBlenderMcp.Editor.UI
         private void SetDrawerOpen(bool open)
         {
             _drawerOpen = open;
+            if (open)
+                SyncDrawerFromSettings();
             _drawerMask?.EnableInClassList("is-hidden", !open);
             _drawer?.EnableInClassList("is-hidden", !open);
         }
@@ -987,7 +1167,71 @@ namespace UnityBlenderMcp.Editor.UI
             _toastHideItem = rootVisualElement.schedule.Execute(() =>
             {
                 _toastBar?.AddToClassList("is-hidden");
-            }).StartingIn(3200);
+            }).StartingIn(isError ? 6000 : 3200);
+        }
+
+        private void DisplayPreviewImage(string pngPath)
+        {
+            try
+            {
+                byte[] bytes = File.ReadAllBytes(pngPath);
+                var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false, false);
+                if (!ImageConversion.LoadImage(tex, bytes, false))
+                {
+                    DestroyImmediate(tex);
+                    return;
+                }
+                if (_previewTexture != null)
+                    DestroyImmediate(_previewTexture);
+                _previewTexture = tex;
+                _lastPreviewFilePath = pngPath;
+                if (_previewImage != null)
+                    _previewImage.image = _previewTexture;
+                _previewCard?.RemoveFromClassList("is-hidden");
+            }
+            catch
+            {
+                // Ignore preview decode errors
+            }
+        }
+
+        private void TriggerAsyncBlenderPing()
+        {
+            if (Interlocked.CompareExchange(ref _pingInFlight, 1, 0) != 0)
+                return;
+
+            ThreadPool.QueueUserWorkItem(state =>
+            {
+                try
+                {
+                    bool alive = BlenderProcessManager.PingDaemon(250, out _);
+                    bool changed = alive != _blenderRunningCached;
+                    _blenderRunningCached = alive;
+                    if (changed)
+                        MainThreadDispatcher.Enqueue(() => RefreshLiveState(false));
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _pingInFlight, 0);
+                }
+            });
+        }
+
+        private static string SummarizeError(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "Unknown error";
+            int nl = raw.IndexOf('\n');
+            string firstLine = nl > 0 ? raw.Substring(0, nl).Trim() : raw.Trim();
+            return firstLine.Length > 180 ? firstLine.Substring(0, 180) + "..." : firstLine;
+        }
+
+        private void OnUpmUpdateFinished(bool success, string detail)
+        {
+            ShowToast(
+                success
+                    ? Localization.Tf("msg_upm_updated", detail)
+                    : Localization.Tf("msg_upm_failed", detail),
+                isError: !success);
         }
 
         private void OnLanguageChanged()
@@ -1026,11 +1270,16 @@ namespace UnityBlenderMcp.Editor.UI
                     if (_drawerUpdateStatusLabel != null)
                         _drawerUpdateStatusLabel.text = upMsg;
                     _updateBanner?.AddToClassList("is-hidden");
+                    if (UpdateChecker.LastCheckWasManual)
+                        ShowToast(upMsg);
                     break;
                 case UpdateCheckStatus.Error:
+                    string errText = Localization.Tf("update_failed", SummarizeError(UpdateChecker.LastError));
                     _footerUpdateBtn.text = Localization.T("check_update");
                     if (_drawerUpdateStatusLabel != null)
-                        _drawerUpdateStatusLabel.text = Localization.Tf("update_failed", UpdateChecker.LastError);
+                        _drawerUpdateStatusLabel.text = errText;
+                    if (UpdateChecker.LastCheckWasManual)
+                        ShowToast(errText, isError: true);
                     break;
                 default:
                     _footerUpdateBtn.text = Localization.T("check_update");
@@ -1076,9 +1325,12 @@ namespace UnityBlenderMcp.Editor.UI
             _cardQuickTitle.text = Localization.T("card_quick_title");
             _cardQuickSub.text = Localization.T("card_quick_sub");
             _resetSceneBtn.text = Localization.T("btn_reset_scene");
-            _renderPreviewBtn.text = Localization.T("btn_render_preview");
+            if (!_isRenderingPreview)
+                _renderPreviewBtn.text = Localization.T("btn_render_preview");
             _openOutputBtn.text = Localization.T("btn_open_output");
             _refreshAssetsBtn.text = Localization.T("btn_refresh_assets");
+            _cardPreviewTitle.text = Localization.T("card_preview_title");
+            _revealPreviewBtn.text = Localization.T("btn_reveal_file");
 
             // AI Config
             _aiHttpTitle.text = Localization.T("ai_http_title");
@@ -1104,6 +1356,8 @@ namespace UnityBlenderMcp.Editor.UI
             _aiPromptCopyBtn.text = Localization.T("btn_copy");
 
             // Tools & Logs
+            _toolsSearchPlaceholder.text = Localization.T("tools_search_placeholder");
+            _logsSearchPlaceholder.text = Localization.T("logs_search_placeholder");
             _logsCopyBtn.text = Localization.T("btn_copy_all");
             _logsClearBtn.text = Localization.T("btn_clear");
             _logsEmptyLabel.text = Localization.T("logs_empty");
@@ -1138,6 +1392,7 @@ namespace UnityBlenderMcp.Editor.UI
             _togVerbose.label = Localization.T("set_verbose_logs");
             _togAutoCheckUpdate.label = Localization.T("set_auto_check_update");
             _btnDrawerCheckUpdate.text = Localization.T("check_update");
+            _btnResetDefaults.text = Localization.T("btn_reset_defaults");
 
             RebuildToolsList();
         }
@@ -1147,7 +1402,6 @@ namespace UnityBlenderMcp.Editor.UI
             if (_root == null) return;
 
             bool mcpRunning = McpHttpServer.IsRunning;
-            _blenderRunningCached = BlenderProcessManager.PingDaemon(200, out _);
             var rp = RenderPipelineDetector.Detect();
             string rpShort = rp == UnityRenderPipelineKind.URP ? "URP"
                 : rp == UnityRenderPipelineKind.HDRP ? "HDRP"
@@ -1184,7 +1438,8 @@ namespace UnityBlenderMcp.Editor.UI
                 : (string.IsNullOrEmpty(blenderExe) ? Localization.T("label_blender_missing") : Localization.T("label_blender_standby"));
             _kvBlenderVerVal.text = string.IsNullOrEmpty(BlenderProcessManager.LastBlenderVersion) ? "—" : BlenderProcessManager.LastBlenderVersion;
             _kvBlenderExeVal.text = string.IsNullOrEmpty(blenderExe) ? "—" : blenderExe;
-            _warmupBlenderBtn.text = Localization.T(_blenderRunningCached ? "btn_restart_blender" : "btn_warmup_blender");
+            if (!_isStartingBlender)
+                _warmupBlenderBtn.text = Localization.T(_blenderRunningCached ? "btn_restart_blender" : "btn_warmup_blender");
             _stopBlenderBtn.EnableInClassList("is-hidden", !_blenderRunningCached);
 
             // Footer live stats
@@ -1217,7 +1472,29 @@ namespace UnityBlenderMcp.Editor.UI
             _toolsListScroll.Clear();
 
             string query = (_toolsSearchField?.value ?? "").Trim().ToLowerInvariant();
-            var tools = McpToolRegistry.GetToolDefinitions();
+            var tools = new List<object>
+            {
+                new Dictionary<string, object>
+                {
+                    ["name"] = "unity_list_projects [stdio]",
+                    ["description"] = "List all registered Unity Editor projects, ports, render pipelines, and online status (via Python~/mcp_server.py).",
+                    ["inputSchema"] = new Dictionary<string, object> { ["properties"] = new Dictionary<string, object>() }
+                },
+                new Dictionary<string, object>
+                {
+                    ["name"] = "unity_select_project [stdio]",
+                    ["description"] = "Dynamically switch the active target Unity project by project name, path substring, or port (via Python~/mcp_server.py).",
+                    ["inputSchema"] = new Dictionary<string, object>
+                    {
+                        ["properties"] = new Dictionary<string, object>
+                        {
+                            ["project"] = null,
+                            ["port"] = null
+                        }
+                    }
+                }
+            };
+            tools.AddRange(McpToolRegistry.GetToolDefinitions());
             int shown = 0;
 
             foreach (var obj in tools)

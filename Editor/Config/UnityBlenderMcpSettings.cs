@@ -66,8 +66,7 @@ namespace UnityBlenderMcp.Editor.Config
             if (settings.blenderDaemonPort <= 0 || settings.blenderDaemonPort > 65535 || settings.blenderDaemonPort == settings.mcpPort)
                 settings.blenderDaemonPort = ComputeDeterministicPort(ProjectRootPath + "::blender", 18800, 400);
 
-            if (string.IsNullOrWhiteSpace(settings.defaultOutputFolder))
-                settings.defaultOutputFolder = "Assets/GeneratedModels";
+            settings.defaultOutputFolder = NormalizeOutputFolder(settings.defaultOutputFolder);
 
             if (settings.defaultBakeResolution < 128)
                 settings.defaultBakeResolution = 1024;
@@ -130,6 +129,34 @@ namespace UnityBlenderMcp.Editor.Config
         public static string GetBlenderWorkspaceDir()
         {
             return Path.Combine(ProjectRootPath, "Library", "UnityBlenderMcp");
+        }
+
+        public static string NormalizeOutputFolder(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return "Assets/GeneratedModels";
+            string cleaned = raw.Trim().Replace('\\', '/').TrimEnd('/');
+            if (cleaned.Equals("Assets", StringComparison.OrdinalIgnoreCase) ||
+                cleaned.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
+            {
+                return cleaned;
+            }
+            return "Assets/GeneratedModels";
+        }
+
+        public void ResetDefaults()
+        {
+            autoStartMcpServer = true;
+            autoStartBlenderOnDemand = true;
+            defaultOutputFolder = "Assets/GeneratedModels";
+            autoBuildAnimator = true;
+            autoCreatePrefab = true;
+            autoSpawnInScene = true;
+            autoBakeProceduralTextures = true;
+            defaultBakeResolution = 1024;
+            verboseLogging = false;
+            autoCheckUpdatesOnStartup = true;
+            Save();
         }
 
         private static int ComputeDeterministicPort(string seed, int basePort, int range)

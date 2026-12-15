@@ -7,6 +7,7 @@ using System.Threading;
 using UnityBlenderMcp.Editor.Server;
 using UnityEditor;
 using UnityEditor.PackageManager;
+using UnityEditor.PackageManager.Requests;
 
 namespace UnityBlenderMcp.Editor.Config
 {
@@ -32,12 +33,16 @@ namespace UnityBlenderMcp.Editor.Config
 
         private static string _cachedCurrentVersion;
         private static volatile bool _isChecking;
+        private static bool _lastCheckWasManual;
+        private static AddRequest _activeAddRequest;
 
         public static UpdateCheckStatus Status { get; private set; } = UpdateCheckStatus.Idle;
         public static string LatestVersion { get; private set; } = "";
         public static string LastError { get; private set; } = "";
+        public static bool LastCheckWasManual => _lastCheckWasManual;
 
         public static event Action StateChanged;
+        public static event Action<bool, string> UpmUpdateFinished;
 
         public static string CurrentVersion
         {
@@ -67,10 +72,11 @@ namespace UnityBlenderMcp.Editor.Config
             }
         }
 
-        public static void CheckForUpdatesAsync()
+        public static void CheckForUpdatesAsync(bool manual = false)
         {
             if (_isChecking) return;
             _isChecking = true;
+            _lastCheckWasManual = manual;
             Status = UpdateCheckStatus.Checking;
             LastError = "";
             NotifyChangedOnMainThread();
@@ -118,8 +124,41 @@ namespace UnityBlenderMcp.Editor.Config
 
         public static void InstallLatestViaUpm()
         {
-            Client.Add(GitInstallUrl);
-            McpHttpServer.AddLog($"Triggered UPM update from {GitInstallUrl}");
+            if (_activeAddRequest != null && !_activeAddRequest.IsCompleted)
+                return;
+
+            _activeAddRequest = Client.Add(GitInstallUrl);
+            McpHttpServer.AddLog($"Triggered UPM update from {GitInstallUrl}", "INFO");
+            EditorApplication.update -= PollAddRequest;
+            EditorApplication.update += PollAddRequest;
+        }
+
+        private static void PollAddRequest()
+        {
+            if (_activeAddRequest == null)
+            {
+                EditorApplication.update -= PollAddRequest;
+                return;
+            }
+            if (!_activeAddRequest.IsCompleted)
+                return;
+
+            EditorApplication.update -= PollAddRequest;
+            var req = _activeAddRequest;
+            _activeAddRequest = null;
+
+            if (req.Status == StatusCode.Success)
+            {
+                string ver = req.Result != null ? req.Result.version : LatestVersion;
+                McpHttpServer.AddLog($"UPM update succeeded (v{ver})", "OK");
+                UpmUpdateFinished?.Invoke(true, ver);
+            }
+            else
+            {
+                string err = req.Error != null ? req.Error.message : "Unknown UPM error";
+                McpHttpServer.AddLog($"UPM update failed: {err}", "ERR");
+                UpmUpdateFinished?.Invoke(false, err);
+            }
         }
 
         public static int CompareSemVer(string a, string b)

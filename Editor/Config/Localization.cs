@@ -184,8 +184,17 @@ namespace UnityBlenderMcp.Editor.Config
 
             ["msg_scene_reset"] = "已清空后台 Blender 场景",
             ["msg_preview_rendered"] = "无头预览图已生成：{0}",
+            ["msg_preview_empty"] = "当前后台 Blender 场景暂无网格模型，请先让 AI 建模后再渲染预览图。",
+            ["msg_rendering"] = "渲染中...",
+            ["msg_starting"] = "启动中...",
             ["msg_assets_refreshed"] = "Unity 资产数据库已刷新",
-            ["msg_server_restarted"] = "MCP 服务已重启：{0}"
+            ["msg_server_restarted"] = "MCP 服务已重启：{0}",
+            ["msg_upm_updated"] = "UPM 更新完成（v{0}），Unity 正在重载插件...",
+            ["msg_upm_failed"] = "UPM 更新失败：{0}",
+            ["msg_defaults_restored"] = "已恢复默认插件设置",
+            ["card_preview_title"] = "最近一次无头预览图",
+            ["btn_reveal_file"] = "在文件夹中显示",
+            ["btn_reset_defaults"] = "恢复默认设置"
         };
 
         private static readonly Dictionary<string, string> En = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -300,8 +309,17 @@ namespace UnityBlenderMcp.Editor.Config
 
             ["msg_scene_reset"] = "Headless Blender scene reset.",
             ["msg_preview_rendered"] = "Headless preview rendered: {0}",
+            ["msg_preview_empty"] = "No mesh objects in headless Blender yet. Ask AI to model something first.",
+            ["msg_rendering"] = "Rendering...",
+            ["msg_starting"] = "Starting...",
             ["msg_assets_refreshed"] = "Unity AssetDatabase refreshed.",
-            ["msg_server_restarted"] = "MCP Server restarted: {0}"
+            ["msg_server_restarted"] = "MCP Server restarted: {0}",
+            ["msg_upm_updated"] = "UPM updated to v{0}. Reloading scripts...",
+            ["msg_upm_failed"] = "UPM update failed: {0}",
+            ["msg_defaults_restored"] = "Restored default settings.",
+            ["card_preview_title"] = "Latest Headless Preview",
+            ["btn_reveal_file"] = "Reveal in Explorer",
+            ["btn_reset_defaults"] = "Reset Defaults"
         };
     }
 }

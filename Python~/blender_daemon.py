@@ -259,6 +259,14 @@ class BlenderDaemon:
             return res
 
         if method == "render_preview":
+            # If the live scene is empty (e.g. right after a daemon restart), automatically
+            # recover the last saved working session snapshot if available on disk.
+            has_meshes = any(o.type == "MESH" and o.data and len(o.data.vertices) > 0 for o in bpy.data.objects)
+            if not has_meshes and os.path.isfile(self._last_blend_path):
+                try:
+                    bpy.ops.wm.open_mainfile(filepath=self._last_blend_path)
+                except Exception:
+                    pass
             out_path = params.get("output_path") or os.path.join(self.workspace, "preview.png")
             return helpers.render_preview(
                 output_path=out_path,
