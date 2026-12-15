@@ -1,0 +1,31 @@
+{
+  "name": "com.starrdream.unity-blender-mcp",
+  "version": "1.0.0",
+  "displayName": "Unity Blender MCP",
+  "description": "All-in-one Unity Editor MCP plugin with an embedded headless Blender modeling daemon. Let AI model, texture, rig, animate, and export Unity-ready FBX assets with automatic Built-in/URP/HDRP shaders, materials, prefabs, and Animator state machines — without manually opening Blender.",
+  "unity": "2022.3",
+  "unityRelease": "0f1",
+  "documentationUrl": "https://github.com/StarrDream/unity-blender-mcp#readme",
+  "changelogUrl": "https://github.com/StarrDream/unity-blender-mcp/blob/main/CHANGELOG.md",
+  "licensesUrl": "https://github.com/StarrDream/unity-blender-mcp/blob/main/LICENSE",
+  "keywords": [
+    "mcp",
+    "ai",
+    "blender",
+    "3d-modeling",
+    "fbx",
+    "urp",
+    "hdrp",
+    "animator",
+    "automation"
+  ],
+  "author": {
+    "name": "StarrDream",
+    "url": "https://github.com/StarrDream"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/StarrDream/unity-blender-mcp.git"
+  },
+  "dependencies": {}
+}

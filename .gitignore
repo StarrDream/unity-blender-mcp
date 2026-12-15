@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.pyc
+.pytest_cache/
+.DS_Store
+Thumbs.db
+*.user
+*.csproj
+*.sln
+.vs/
+.idea/
+Temp/
+Library/
+Logs/
+obj/
+bin/
