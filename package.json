@@ -1,6 +1,6 @@
 {
   "name": "com.starrdream.unity-blender-mcp",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "displayName": "Unity Blender MCP",
   "description": "All-in-one Unity Editor MCP plugin with an embedded headless Blender modeling daemon. Let AI model, texture, rig, animate, and export Unity-ready FBX assets with automatic Built-in/URP/HDRP shaders, materials, prefabs, and Animator state machines — without manually opening Blender.",
   "unity": "2022.3",

@@ -1,0 +1,763 @@
+/* =====================================================================
+ * Unity Blender MCP — Modern UI Toolkit Theme (Dark & Light)
+ * Inspired by clean Unity Editor chrome with high-contrast status pills,
+ * elevated cards, sliding toggles, segmented language switcher, and a
+ * right-side settings drawer. Compatible with Unity 2022.3 LTS & Unity 6.
+ * ===================================================================== */
+
+:root {
+    --ubm-bg: #1e1f22;
+    --ubm-chrome: #16171a;
+    --ubm-panel: #232428;
+    --ubm-card: #2a2c32;
+    --ubm-card-hover: #31333b;
+    --ubm-card-border: #383b44;
+    --ubm-border-hard: #101114;
+
+    --ubm-text: #e6e8ec;
+    --ubm-text-bright: #ffffff;
+    --ubm-text-secondary: #adb2bd;
+    --ubm-text-muted: #7f8592;
+
+    --ubm-accent: #5b9bff;
+    --ubm-accent-hover: #76acff;
+    --ubm-accent-dark: #2c62c9;
+    --ubm-accent-tint: rgba(91, 155, 255, 0.14);
+    --ubm-accent-border: rgba(91, 155, 255, 0.42);
+
+    --ubm-success: #52c986;
+    --ubm-success-tint: rgba(82, 201, 134, 0.14);
+    --ubm-success-border: rgba(82, 201, 134, 0.40);
+
+    --ubm-warning: #e6b450;
+    --ubm-warning-tint: rgba(230, 180, 80, 0.13);
+    --ubm-warning-border: rgba(230, 180, 80, 0.38);
+
+    --ubm-danger: #ee6f6f;
+    --ubm-danger-tint: rgba(238, 111, 111, 0.14);
+    --ubm-danger-border: rgba(238, 111, 111, 0.40);
+
+    --ubm-btn-bg: #32353d;
+    --ubm-btn-hover: #3d414b;
+    --ubm-input-bg: #18191d;
+    --ubm-input-border: #3a3d46;
+    --ubm-code-bg: #151619;
+    --ubm-drawer-bg: #1d1e22;
+}
+
+.ubm-theme-light {
+    --ubm-bg: #e5e7eb;
+    --ubm-chrome: #d7dae0;
+    --ubm-panel: #edf0f3;
+    --ubm-card: #f7f8fa;
+    --ubm-card-hover: #eef1f5;
+    --ubm-card-border: #ccd1d9;
+    --ubm-border-hard: #b5bbc5;
+
+    --ubm-text: #1e2127;
+    --ubm-text-bright: #0f1115;
+    --ubm-text-secondary: #4c525d;
+    --ubm-text-muted: #6c727e;
+
+    --ubm-accent: #2563d9;
+    --ubm-accent-hover: #3773e4;
+    --ubm-accent-dark: #1d50b5;
+    --ubm-accent-tint: rgba(37, 99, 217, 0.10);
+    --ubm-accent-border: rgba(37, 99, 217, 0.38);
+
+    --ubm-success: #1f8a4c;
+    --ubm-success-tint: rgba(31, 138, 76, 0.11);
+    --ubm-success-border: rgba(31, 138, 76, 0.38);
+
+    --ubm-warning: #9a6a00;
+    --ubm-warning-tint: rgba(154, 106, 0, 0.11);
+    --ubm-warning-border: rgba(154, 106, 0, 0.36);
+
+    --ubm-danger: #c53a3a;
+    --ubm-danger-tint: rgba(197, 58, 58, 0.10);
+    --ubm-danger-border: rgba(197, 58, 58, 0.38);
+
+    --ubm-btn-bg: #ffffff;
+    --ubm-btn-hover: #eef0f4;
+    --ubm-input-bg: #ffffff;
+    --ubm-input-border: #c2c7d0;
+    --ubm-code-bg: #eef1f5;
+    --ubm-drawer-bg: #e7e9ed;
+}
+
+.ubm-root {
+    flex-grow: 1;
+    flex-direction: column;
+    background-color: var(--ubm-bg);
+    color: var(--ubm-text);
+    overflow: hidden;
+}
+
+.is-hidden {
+    display: none;
+}
+
+/* ---------- 1. Topbar ---------- */
+.topbar {
+    flex-shrink: 0;
+    flex-direction: row;
+    align-items: center;
+    height: 40px;
+    padding-left: 10px;
+    padding-right: 8px;
+    background-color: var(--ubm-chrome);
+    border-bottom-width: 1px;
+    border-bottom-color: var(--ubm-border-hard);
+}
+
+.status-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 5px;
+    margin-right: 8px;
+    flex-shrink: 0;
+    background-color: var(--ubm-text-muted);
+}
+
+.status-dot--on {
+    background-color: var(--ubm-success);
+}
+
+.status-dot--off {
+    background-color: var(--ubm-danger);
+}
+
+.url-pill {
+    flex-direction: row;
+    align-items: center;
+    flex-grow: 1;
+    min-width: 140px;
+    max-width: 340px;
+    height: 26px;
+    padding-left: 8px;
+    padding-right: 3px;
+    margin-right: 8px;
+    background-color: var(--ubm-input-bg);
+    border-width: 1px;
+    border-color: var(--ubm-input-border);
+    border-radius: 13px;
+}
+
+.url-pill__label {
+    flex-grow: 1;
+    font-size: 11px;
+    color: var(--ubm-text);
+    -unity-text-align: middle-left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.url-pill__copy {
+    height: 20px;
+    padding-left: 8px;
+    padding-right: 8px;
+    margin: 0;
+    font-size: 10px;
+    color: var(--ubm-text);
+    background-color: var(--ubm-btn-bg);
+    border-width: 0;
+    border-radius: 10px;
+    flex-shrink: 0;
+}
+
+.url-pill__copy:hover {
+    background-color: var(--ubm-accent);
+    color: #ffffff;
+}
+
+.topbar-spacer {
+    flex-grow: 1;
+}
+
+.server-switch {
+    width: 34px;
+    height: 18px;
+    border-radius: 9px;
+    padding: 2px;
+    margin-right: 6px;
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    background-color: var(--ubm-card-border);
+}
+
+.server-switch--on {
+    background-color: var(--ubm-success);
+    justify-content: flex-end;
+}
+
+.server-switch--off {
+    background-color: var(--ubm-card-border);
+    justify-content: flex-start;
+}
+
+.server-switch__knob {
+    width: 14px;
+    height: 14px;
+    border-radius: 7px;
+    background-color: #ffffff;
+}
+
+.server-status-text {
+    font-size: 11px;
+    -unity-font-style: bold;
+    margin-right: 8px;
+    flex-shrink: 0;
+}
+
+.server-status-text--on {
+    color: var(--ubm-success);
+}
+
+.server-status-text--off {
+    color: var(--ubm-text-muted);
+}
+
+.pill-badge {
+    height: 22px;
+    padding-left: 8px;
+    padding-right: 8px;
+    border-radius: 11px;
+    border-width: 1px;
+    border-color: var(--ubm-accent-border);
+    background-color: var(--ubm-accent-tint);
+    color: var(--ubm-accent);
+    font-size: 10px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+    margin-right: 6px;
+    flex-shrink: 0;
+}
+
+.pill-badge--success {
+    border-color: var(--ubm-success-border);
+    background-color: var(--ubm-success-tint);
+    color: var(--ubm-success);
+}
+
+.pill-badge--warning {
+    border-color: var(--ubm-warning-border);
+    background-color: var(--ubm-warning-tint);
+    color: var(--ubm-warning);
+}
+
+.pill-badge--danger {
+    border-color: var(--ubm-danger-border);
+    background-color: var(--ubm-danger-tint);
+    color: var(--ubm-danger);
+}
+
+.icon-btn {
+    width: 28px;
+    height: 26px;
+    margin: 0;
+    padding: 0;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: transparent;
+    background-color: transparent;
+    color: var(--ubm-text-secondary);
+    font-size: 14px;
+    -unity-text-align: middle-center;
+    flex-shrink: 0;
+}
+
+.icon-btn:hover {
+    background-color: var(--ubm-btn-hover);
+    border-color: var(--ubm-card-border);
+    color: var(--ubm-text-bright);
+}
+
+/* ---------- 2. Banners & Toast ---------- */
+.update-banner {
+    flex-shrink: 0;
+    flex-direction: row;
+    align-items: center;
+    padding: 6px 10px;
+    background-color: var(--ubm-accent-tint);
+    border-bottom-width: 1px;
+    border-bottom-color: var(--ubm-accent-border);
+}
+
+.update-banner__text {
+    flex-grow: 1;
+    font-size: 11px;
+    color: var(--ubm-text-bright);
+    -unity-font-style: bold;
+}
+
+.toast-bar {
+    flex-shrink: 0;
+    flex-direction: row;
+    align-items: center;
+    padding: 5px 12px;
+    background-color: var(--ubm-success-tint);
+    border-bottom-width: 1px;
+    border-bottom-color: var(--ubm-success-border);
+}
+
+.toast-bar--error {
+    background-color: var(--ubm-danger-tint);
+    border-bottom-color: var(--ubm-danger-border);
+}
+
+.toast-bar__text {
+    flex-grow: 1;
+    font-size: 11px;
+    color: var(--ubm-text-bright);
+}
+
+/* ---------- 3. Tab Bar ---------- */
+.tab-bar {
+    flex-shrink: 0;
+    flex-direction: row;
+    background-color: var(--ubm-panel);
+    border-bottom-width: 1px;
+    border-bottom-color: var(--ubm-border-hard);
+    padding-left: 8px;
+    padding-right: 8px;
+}
+
+.tab-wrap {
+    flex-direction: column;
+    margin-right: 4px;
+}
+
+.tab-btn {
+    height: 32px;
+    padding-left: 14px;
+    padding-right: 14px;
+    margin: 0;
+    border-width: 0;
+    border-radius: 0;
+    background-color: transparent;
+    color: var(--ubm-text-secondary);
+    font-size: 12px;
+    -unity-font-style: normal;
+}
+
+.tab-btn:hover {
+    color: var(--ubm-text-bright);
+    background-color: rgba(255, 255, 255, 0.04);
+}
+
+.tab-btn--active {
+    color: var(--ubm-text-bright);
+    -unity-font-style: bold;
+}
+
+.tab-underline {
+    height: 2px;
+    background-color: transparent;
+    border-radius: 1px;
+}
+
+.tab-underline--active {
+    background-color: var(--ubm-accent);
+}
+
+/* ---------- 4. Tab Content & Cards ---------- */
+.tab-content {
+    flex-grow: 1;
+    flex-direction: column;
+}
+
+.tab-pane {
+    flex-grow: 1;
+    padding: 12px;
+}
+
+.cards-row {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+}
+
+.card {
+    background-color: var(--ubm-card);
+    border-width: 1px;
+    border-color: var(--ubm-card-border);
+    border-radius: 8px;
+    padding: 12px;
+    margin-bottom: 10px;
+}
+
+.card--half {
+    flex-grow: 1;
+    flex-basis: 260px;
+    margin-right: 10px;
+}
+
+.card__header {
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: 4px;
+}
+
+.card__title {
+    font-size: 13px;
+    -unity-font-style: bold;
+    color: var(--ubm-text-bright);
+    flex-grow: 1;
+}
+
+.card__sub {
+    font-size: 11px;
+    color: var(--ubm-text-muted);
+    margin-bottom: 10px;
+    white-space: normal;
+}
+
+.kv-row {
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: 5px;
+}
+
+.kv-key {
+    width: 96px;
+    font-size: 11px;
+    color: var(--ubm-text-secondary);
+    flex-shrink: 0;
+}
+
+.kv-val {
+    flex-grow: 1;
+    font-size: 11px;
+    color: var(--ubm-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.kv-val--bold {
+    -unity-font-style: bold;
+    color: var(--ubm-text-bright);
+}
+
+.btn-row {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-top: 8px;
+}
+
+.btn {
+    height: 27px;
+    padding-left: 12px;
+    padding-right: 12px;
+    margin-right: 6px;
+    margin-bottom: 6px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: var(--ubm-card-border);
+    background-color: var(--ubm-btn-bg);
+    color: var(--ubm-text);
+    font-size: 11px;
+}
+
+.btn:hover {
+    background-color: var(--ubm-btn-hover);
+    color: var(--ubm-text-bright);
+}
+
+.btn--primary {
+    background-color: var(--ubm-accent);
+    border-color: var(--ubm-accent);
+    color: #ffffff;
+    -unity-font-style: bold;
+}
+
+.btn--primary:hover {
+    background-color: var(--ubm-accent-hover);
+    border-color: var(--ubm-accent-hover);
+    color: #ffffff;
+}
+
+.btn--success {
+    background-color: var(--ubm-success-tint);
+    border-color: var(--ubm-success-border);
+    color: var(--ubm-success);
+    -unity-font-style: bold;
+}
+
+.btn--success:hover {
+    background-color: var(--ubm-success);
+    color: #ffffff;
+}
+
+.btn--danger {
+    background-color: var(--ubm-danger-tint);
+    border-color: var(--ubm-danger-border);
+    color: var(--ubm-danger);
+}
+
+.btn--danger:hover {
+    background-color: var(--ubm-danger);
+    color: #ffffff;
+}
+
+.btn--mini {
+    height: 22px;
+    padding-left: 8px;
+    padding-right: 8px;
+    margin-right: 4px;
+    margin-bottom: 0;
+    font-size: 10px;
+    border-radius: 5px;
+}
+
+/* ---------- Code Preview & Prompt Box ---------- */
+.code-box {
+    margin: 4px 0 0 0;
+    padding: 0;
+}
+
+.code-box > .unity-text-field__input {
+    background-color: var(--ubm-code-bg);
+    border-width: 1px;
+    border-color: var(--ubm-card-border);
+    border-radius: 6px;
+    padding: 10px;
+    font-size: 11px;
+    color: var(--ubm-text);
+    white-space: pre-wrap;
+}
+
+.prompt-box {
+    background-color: var(--ubm-accent-tint);
+    border-width: 1px;
+    border-color: var(--ubm-accent-border);
+    border-radius: 6px;
+    padding: 10px;
+    font-size: 11px;
+    color: var(--ubm-text-bright);
+    white-space: normal;
+}
+
+/* ---------- Search Bar & Tool Rows ---------- */
+.search-bar {
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: 10px;
+}
+
+.search-input {
+    flex-grow: 1;
+    margin-right: 8px;
+}
+
+.tool-card {
+    background-color: var(--ubm-card);
+    border-width: 1px;
+    border-color: var(--ubm-card-border);
+    border-radius: 7px;
+    padding: 9px 11px;
+    margin-bottom: 7px;
+}
+
+.tool-card:hover {
+    background-color: var(--ubm-card-hover);
+    border-color: var(--ubm-accent-border);
+}
+
+.tool-card__name {
+    font-size: 12px;
+    -unity-font-style: bold;
+    color: var(--ubm-accent);
+    margin-bottom: 3px;
+}
+
+.tool-card__desc {
+    font-size: 11px;
+    color: var(--ubm-text-secondary);
+    white-space: normal;
+    margin-bottom: 4px;
+}
+
+.tool-card__params {
+    font-size: 10px;
+    color: var(--ubm-text-muted);
+    white-space: normal;
+}
+
+/* ---------- Activity Log Rows ---------- */
+.log-row {
+    flex-direction: row;
+    align-items: center;
+    padding: 5px 8px;
+    margin-bottom: 4px;
+    background-color: var(--ubm-card);
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: var(--ubm-card-border);
+}
+
+.log-row__time {
+    font-size: 10px;
+    color: var(--ubm-text-muted);
+    width: 58px;
+    flex-shrink: 0;
+}
+
+.log-row__level {
+    font-size: 9px;
+    -unity-font-style: bold;
+    width: 38px;
+    height: 16px;
+    border-radius: 4px;
+    -unity-text-align: middle-center;
+    margin-right: 8px;
+    flex-shrink: 0;
+}
+
+.log-row__level--ok {
+    background-color: var(--ubm-success-tint);
+    color: var(--ubm-success);
+}
+
+.log-row__level--err {
+    background-color: var(--ubm-danger-tint);
+    color: var(--ubm-danger);
+}
+
+.log-row__level--info {
+    background-color: var(--ubm-accent-tint);
+    color: var(--ubm-accent);
+}
+
+.log-row__msg {
+    flex-grow: 1;
+    font-size: 11px;
+    color: var(--ubm-text);
+    white-space: normal;
+}
+
+/* ---------- 5. Footer ---------- */
+.footer {
+    flex-shrink: 0;
+    flex-direction: row;
+    align-items: center;
+    height: 34px;
+    padding-left: 10px;
+    padding-right: 10px;
+    background-color: var(--ubm-chrome);
+    border-top-width: 1px;
+    border-top-color: var(--ubm-border-hard);
+}
+
+.version-tag {
+    font-size: 11px;
+    -unity-font-style: bold;
+    color: var(--ubm-text-secondary);
+    margin-right: 6px;
+}
+
+.stats-pill {
+    flex-direction: row;
+    align-items: center;
+    height: 22px;
+    padding-left: 8px;
+    padding-right: 8px;
+    border-radius: 11px;
+    background-color: var(--ubm-panel);
+    border-width: 1px;
+    border-color: var(--ubm-card-border);
+    margin-left: 6px;
+}
+
+.stats-item {
+    font-size: 10px;
+    color: var(--ubm-text-secondary);
+    margin-right: 6px;
+}
+
+.stats-item--ok {
+    color: var(--ubm-success);
+    -unity-font-style: bold;
+}
+
+.lang-segment {
+    flex-direction: row;
+    background-color: var(--ubm-input-bg);
+    border-width: 1px;
+    border-color: var(--ubm-card-border);
+    border-radius: 6px;
+    padding: 2px;
+    margin-right: 6px;
+}
+
+.lang-segment__btn {
+    height: 19px;
+    padding-left: 8px;
+    padding-right: 8px;
+    margin: 0;
+    border-width: 0;
+    border-radius: 4px;
+    background-color: transparent;
+    color: var(--ubm-text-muted);
+    font-size: 10px;
+}
+
+.lang-segment__btn--active {
+    background-color: var(--ubm-accent);
+    color: #ffffff;
+    -unity-font-style: bold;
+}
+
+/* ---------- 6. Right Settings Drawer ---------- */
+.drawer-mask {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    background-color: rgba(0, 0, 0, 0.45);
+}
+
+.drawer {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    width: 340px;
+    background-color: var(--ubm-drawer-bg);
+    border-left-width: 1px;
+    border-left-color: var(--ubm-border-hard);
+    flex-direction: column;
+}
+
+.drawer__header {
+    flex-direction: row;
+    align-items: center;
+    height: 40px;
+    padding-left: 14px;
+    padding-right: 10px;
+    background-color: var(--ubm-chrome);
+    border-bottom-width: 1px;
+    border-bottom-color: var(--ubm-border-hard);
+}
+
+.drawer__title {
+    flex-grow: 1;
+    font-size: 13px;
+    -unity-font-style: bold;
+    color: var(--ubm-text-bright);
+}
+
+.drawer__body {
+    flex-grow: 1;
+    padding: 12px;
+}
+
+.drawer__section {
+    font-size: 11px;
+    -unity-font-style: bold;
+    color: var(--ubm-accent);
+    margin-top: 8px;
+    margin-bottom: 6px;
+}

@@ -22,6 +22,7 @@ namespace UnityBlenderMcp.Editor.Config
         public bool autoBakeProceduralTextures = true;
         public int defaultBakeResolution = 1024;
         public bool verboseLogging = false;
+        public bool autoCheckUpdatesOnStartup = true;
 
         private const string SettingsRelPath = "ProjectSettings/UnityBlenderMcpSettings.json";
         private static UnityBlenderMcpSettings _instance;

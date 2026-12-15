@@ -33,13 +33,27 @@ namespace UnityBlenderMcp.Editor.Server
         private static int _activePort;
         private static string _lastError = "";
 
+        public sealed class ActivityLogEntry
+        {
+            public string Timestamp;
+            public string Level; // INFO, OK, ERR
+            public string Message;
+        }
+
         private static readonly object LogLock = new object();
-        private static readonly List<string> RecentLogs = new List<string>();
-        private const int MaxLogs = 80;
+        private static readonly List<ActivityLogEntry> RecentLogEntries = new List<ActivityLogEntry>();
+        private const int MaxLogs = 120;
+
+        private static int _totalToolCalls;
+        private static int _successfulToolCalls;
+        private static int _failedToolCalls;
 
         public static bool IsRunning => _running;
         public static int ActivePort => _activePort;
         public static string LastError => _lastError;
+        public static int TotalToolCalls => _totalToolCalls;
+        public static int SuccessfulToolCalls => _successfulToolCalls;
+        public static int FailedToolCalls => _failedToolCalls;
         public static string EndpointUrl => $"http://127.0.0.1:{(_activePort > 0 ? _activePort : UnityBlenderMcpSettings.Instance.mcpPort)}/mcp";
 
         static McpHttpServer()
@@ -133,7 +147,18 @@ namespace UnityBlenderMcp.Editor.Server
         {
             lock (LogLock)
             {
-                return new List<string>(RecentLogs);
+                var list = new List<string>(RecentLogEntries.Count);
+                foreach (var e in RecentLogEntries)
+                    list.Add($"[{e.Timestamp}] [{e.Level}] {e.Message}");
+                return list;
+            }
+        }
+
+        public static List<ActivityLogEntry> GetStructuredLogsSnapshot()
+        {
+            lock (LogLock)
+            {
+                return new List<ActivityLogEntry>(RecentLogEntries);
             }
         }
 
@@ -141,18 +166,23 @@ namespace UnityBlenderMcp.Editor.Server
         {
             lock (LogLock)
             {
-                RecentLogs.Clear();
+                RecentLogEntries.Clear();
             }
         }
 
-        public static void AddLog(string message)
+        public static void AddLog(string message, string level = "INFO")
         {
-            string entry = $"[{DateTime.Now:HH:mm:ss}] {message}";
+            var entry = new ActivityLogEntry
+            {
+                Timestamp = DateTime.Now.ToString("HH:mm:ss"),
+                Level = string.IsNullOrEmpty(level) ? "INFO" : level,
+                Message = message ?? ""
+            };
             lock (LogLock)
             {
-                RecentLogs.Add(entry);
-                if (RecentLogs.Count > MaxLogs)
-                    RecentLogs.RemoveAt(0);
+                RecentLogEntries.Add(entry);
+                if (RecentLogEntries.Count > MaxLogs)
+                    RecentLogEntries.RemoveAt(0);
             }
         }
 
@@ -338,13 +368,15 @@ namespace UnityBlenderMcp.Editor.Server
             {
                 string toolName = MiniJson.GetString(parameters, "name", "");
                 var toolArgs = MiniJson.GetDict(parameters, "arguments") ?? new Dictionary<string, object>();
-                AddLog($"Tool call -> {toolName}");
+                Interlocked.Increment(ref _totalToolCalls);
+                AddLog($"Tool call -> {toolName}", "INFO");
 
                 try
                 {
                     var toolResult = McpToolRegistry.ExecuteTool(toolName, toolArgs);
                     string text = MiniJson.Serialize(toolResult, pretty: true);
-                    AddLog($"Tool ok   <- {toolName}");
+                    Interlocked.Increment(ref _successfulToolCalls);
+                    AddLog($"Tool ok   <- {toolName}", "OK");
 
                     return new Dictionary<string, object>
                     {
@@ -366,7 +398,8 @@ namespace UnityBlenderMcp.Editor.Server
                 }
                 catch (Exception ex)
                 {
-                    AddLog($"Tool err  <- {toolName}: {ex.Message}");
+                    Interlocked.Increment(ref _failedToolCalls);
+                    AddLog($"Tool err  <- {toolName}: {ex.Message}", "ERR");
                     string errText = MiniJson.Serialize(new Dictionary<string, object>
                     {
                         ["error"] = ex.Message,
