@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.1.4] - 2026-12-15
+
+### Fixed
+- **Eliminated Empty Duplicate Folders (`Model 1`, `Model 2`, `Model 3`)**: Replaced `AssetDatabase.CreateFolder` inside `MaterialPipelineBuilder.EnsureAssetFolderExists` with idempotent `Directory.CreateDirectory` + `AssetDatabase.Refresh`, and reordered `UnityAssetPipeline` to refresh `AssetDatabase` immediately after Blender writes files so Unity never auto-uniquifies folders into `1 / 2 / 3`.
+- **No Empty `Textures/` Folders for Textureless Models**: `blender_helpers.export_for_unity` and `UnityAssetPipeline` now create `Textures/` lazily only when textures are actually exported or packed.
+- **Thread-Safe Path Caching**: `UnityBlenderMcpSettings` now caches `ProjectRootPath`, `ProjectName`, and `PackageRootPath` on Unity's main thread during `[InitializeOnLoad]`, preventing background-thread `Application.dataPath` / `AssetDatabase` access from async daemon & MCP workers.
+- **Fallback Material Remapping & Output Folder Validation**: Added `"Default-Material"` / `"No Name"` remapping for untextured meshes and hardened `output_folder` normalization against malformed or traversal paths.
+
 ## [1.1.3] - 2026-12-15
 
 ### Fixed & Improved

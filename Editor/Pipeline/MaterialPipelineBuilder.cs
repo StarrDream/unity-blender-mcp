@@ -446,21 +446,21 @@ namespace UnityBlenderMcp.Editor.Pipeline
             if (mat.HasProperty(prop)) mat.SetTexture(prop, value);
         }
 
+        /// <summary>
+        /// Idempotently ensures a Unity Assets/... folder exists on disk and is recognized
+        /// by AssetDatabase without ever creating duplicate "Folder 1 / Folder 2" directories.
+        /// </summary>
         public static void EnsureAssetFolderExists(string assetFolderPath)
         {
             if (string.IsNullOrWhiteSpace(assetFolderPath)) return;
             assetFolderPath = assetFolderPath.Replace('\\', '/').TrimEnd('/');
             if (AssetDatabase.IsValidFolder(assetFolderPath)) return;
 
-            string[] parts = assetFolderPath.Split('/');
-            string current = parts[0];
-            for (int i = 1; i < parts.Length; i++)
-            {
-                string next = $"{current}/{parts[i]}";
-                if (!AssetDatabase.IsValidFolder(next))
-                    AssetDatabase.CreateFolder(current, parts[i]);
-                current = next;
-            }
+            string diskPath = Path.GetFullPath(assetFolderPath);
+            if (!Directory.Exists(diskPath))
+                Directory.CreateDirectory(diskPath);
+
+            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
         }
     }
 }

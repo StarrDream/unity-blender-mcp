@@ -30,12 +30,8 @@ namespace UnityBlenderMcp.Editor.Pipeline
 
             string rawName = MiniJson.GetString(args, "asset_name", "GeneratedModel");
             string assetName = SanitizeAssetName(rawName);
-            string baseFolder = MiniJson.GetString(args, "output_folder", settings.defaultOutputFolder);
-            if (string.IsNullOrWhiteSpace(baseFolder))
-                baseFolder = "Assets/GeneratedModels";
-            baseFolder = baseFolder.Replace('\\', '/').TrimEnd('/');
-            if (!baseFolder.StartsWith("Assets", StringComparison.OrdinalIgnoreCase))
-                baseFolder = "Assets/" + baseFolder.TrimStart('/');
+            string rawFolder = MiniJson.GetString(args, "output_folder", settings.defaultOutputFolder);
+            string baseFolder = NormalizeExportOutputFolder(rawFolder);
 
             string assetRoot = $"{baseFolder}/{assetName}";
             string texturesFolder = $"{assetRoot}/Textures";
@@ -84,11 +80,12 @@ namespace UnityBlenderMcp.Editor.Pipeline
             // Step 2: Execute Unity Editor import + assembly on Unity's main thread
             return MainThreadDispatcher.InvokeSync(() =>
             {
-                MaterialPipelineBuilder.EnsureAssetFolderExists(assetRoot);
-                MaterialPipelineBuilder.EnsureAssetFolderExists(texturesFolder);
-                MaterialPipelineBuilder.EnsureAssetFolderExists(materialsFolder);
-
+                // Refresh FIRST so Unity discovers the FBX and any Textures written by Blender
+                // before any asset creation (prevents AssetDatabase.CreateFolder "Folder 1/2/3" duplicates).
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+
+                MaterialPipelineBuilder.EnsureAssetFolderExists(assetRoot);
+                MaterialPipelineBuilder.EnsureAssetFolderExists(materialsFolder);
 
                 var pipeline = RenderPipelineDetector.Detect();
                 string pipelineName = RenderPipelineDetector.GetDisplayName(pipeline);
@@ -134,6 +131,8 @@ namespace UnityBlenderMcp.Editor.Pipeline
                     var defaultMat = MaterialPipelineBuilder.BuildOrUpdateMaterial(
                         defaultMatPath, defaultSpec, texturesFolder, pipeline, customShader);
                     materialMap[defaultMat.name] = defaultMat;
+                    materialMap["Default-Material"] = defaultMat;
+                    materialMap["No Name"] = defaultMat;
                     createdMaterialPaths.Add(defaultMatPath);
                 }
 
@@ -231,6 +230,21 @@ namespace UnityBlenderMcp.Editor.Pipeline
                     ["spawned_scene_object"] = spawnedObjectName
                 };
             });
+        }
+
+        private static string NormalizeExportOutputFolder(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return "Assets/GeneratedModels";
+            string cleaned = raw.Trim().Replace('\\', '/').TrimEnd('/');
+            if (cleaned.Contains(".."))
+                return "Assets/GeneratedModels";
+            if (cleaned.Equals("Assets", StringComparison.OrdinalIgnoreCase) ||
+                cleaned.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
+            {
+                return cleaned;
+            }
+            return "Assets/" + cleaned.TrimStart('/');
         }
 
         public static string SanitizeAssetName(string raw)

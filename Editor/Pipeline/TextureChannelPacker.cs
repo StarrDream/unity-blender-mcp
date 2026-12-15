@@ -134,10 +134,7 @@ namespace UnityBlenderMcp.Editor.Pipeline
                 string outAssetPath = $"{texturesAssetFolder.TrimEnd('/')}/{safeMat}_{suffix}.png";
                 string outDiskPath = Path.GetFullPath(outAssetPath);
 
-                string dir = Path.GetDirectoryName(outDiskPath);
-                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                    Directory.CreateDirectory(dir);
-
+                MaterialPipelineBuilder.EnsureAssetFolderExists(texturesAssetFolder);
                 File.WriteAllBytes(outDiskPath, packed.EncodeToPNG());
                 UnityEngine.Object.DestroyImmediate(packed);
 

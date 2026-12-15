@@ -961,7 +961,8 @@ def export_for_unity(
     ensure_object_mode()
 
     os.makedirs(os.path.dirname(os.path.abspath(fbx_path)), exist_ok=True)
-    os.makedirs(textures_dir, exist_ok=True)
+    # Do NOT pre-create textures_dir here; _export_or_copy_image and bake_pbr_textures
+    # create it lazily only when texture files are actually written (avoids empty Textures/ folders).
 
     # Save backup .blend BEFORE destructive/export transforms so the user can inspect in Blender GUI
     if blend_backup_path:

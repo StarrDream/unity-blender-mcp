@@ -8,6 +8,7 @@ using UnityEngine;
 namespace UnityBlenderMcp.Editor.Config
 {
     [Serializable]
+    [InitializeOnLoad]
     public sealed class UnityBlenderMcpSettings
     {
         public bool autoStartMcpServer = true;
@@ -26,9 +27,55 @@ namespace UnityBlenderMcp.Editor.Config
 
         private const string SettingsRelPath = "ProjectSettings/UnityBlenderMcpSettings.json";
         private static UnityBlenderMcpSettings _instance;
+        private static string _cachedProjectRootPath;
+        private static string _cachedProjectName;
+        private static string _cachedPackageRootPath;
 
-        public static string ProjectRootPath => Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-        public static string ProjectName => new DirectoryInfo(ProjectRootPath).Name;
+        static UnityBlenderMcpSettings()
+        {
+            CacheMainThreadPaths();
+        }
+
+        private static void CacheMainThreadPaths()
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(_cachedProjectRootPath))
+                    _cachedProjectRootPath = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+                if (string.IsNullOrEmpty(_cachedProjectName))
+                    _cachedProjectName = new DirectoryInfo(_cachedProjectRootPath).Name;
+                if (string.IsNullOrEmpty(_cachedPackageRootPath))
+                    _cachedPackageRootPath = ResolvePackageRootOnMainThread();
+            }
+            catch
+            {
+                // Fallback safely if invoked outside Unity main thread during tests
+                if (string.IsNullOrEmpty(_cachedProjectRootPath))
+                    _cachedProjectRootPath = Directory.GetCurrentDirectory();
+                if (string.IsNullOrEmpty(_cachedProjectName))
+                    _cachedProjectName = new DirectoryInfo(_cachedProjectRootPath).Name;
+            }
+        }
+
+        public static string ProjectRootPath
+        {
+            get
+            {
+                if (string.IsNullOrEmpty(_cachedProjectRootPath))
+                    CacheMainThreadPaths();
+                return _cachedProjectRootPath;
+            }
+        }
+
+        public static string ProjectName
+        {
+            get
+            {
+                if (string.IsNullOrEmpty(_cachedProjectName))
+                    CacheMainThreadPaths();
+                return _cachedProjectName;
+            }
+        }
 
         public static UnityBlenderMcpSettings Instance
         {
@@ -95,26 +142,42 @@ namespace UnityBlenderMcp.Editor.Config
 
         public static string GetPackageRootPath()
         {
-            var pkgInfo = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(UnityBlenderMcpSettings).Assembly);
-            if (pkgInfo != null && !string.IsNullOrEmpty(pkgInfo.resolvedPath))
-                return pkgInfo.resolvedPath;
+            if (!string.IsNullOrEmpty(_cachedPackageRootPath) && Directory.Exists(_cachedPackageRootPath))
+                return _cachedPackageRootPath;
+            _cachedPackageRootPath = ResolvePackageRootOnMainThread();
+            return _cachedPackageRootPath;
+        }
+
+        private static string ResolvePackageRootOnMainThread()
+        {
+            try
+            {
+                var pkgInfo = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(UnityBlenderMcpSettings).Assembly);
+                if (pkgInfo != null && !string.IsNullOrEmpty(pkgInfo.resolvedPath))
+                    return pkgInfo.resolvedPath;
+            }
+            catch { /* Ignore if called off main thread */ }
 
             // Fallback for local Assets development
-            string[] guids = AssetDatabase.FindAssets("UnityBlenderMcpSettings t:Script");
-            foreach (var guid in guids)
+            try
             {
-                string assetPath = AssetDatabase.GUIDToAssetPath(guid);
-                string full = Path.GetFullPath(assetPath);
-                DirectoryInfo dir = new DirectoryInfo(Path.GetDirectoryName(full));
-                while (dir != null)
+                string[] guids = AssetDatabase.FindAssets("UnityBlenderMcpSettings t:Script");
+                foreach (var guid in guids)
                 {
-                    if (File.Exists(Path.Combine(dir.FullName, "package.json")))
-                        return dir.FullName;
-                    dir = dir.Parent;
+                    string assetPath = AssetDatabase.GUIDToAssetPath(guid);
+                    string full = Path.GetFullPath(assetPath);
+                    DirectoryInfo dir = new DirectoryInfo(Path.GetDirectoryName(full));
+                    while (dir != null)
+                    {
+                        if (File.Exists(Path.Combine(dir.FullName, "package.json")))
+                            return dir.FullName;
+                        dir = dir.Parent;
+                    }
                 }
             }
+            catch { /* Ignore if called off main thread */ }
 
-            return Path.GetFullPath("Packages/com.starrdream.unity-blender-mcp");
+            return Path.GetFullPath(Path.Combine(ProjectRootPath, "Packages", "com.starrdream.unity-blender-mcp"));
         }
 
         public static string GetPythonScriptsDir()
